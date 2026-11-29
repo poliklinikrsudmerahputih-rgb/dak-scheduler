@@ -100,8 +100,14 @@ export default function BuatJadwal() {
   const [dataCutiDokter, setDataCutiDokter] = useState([]);
   const [bebanDokter, setBebanDokter] = useState([]);
   const [isiJadwal, setIsiJadwal] = useState({});
+  const [previousMonthSchedule, setPreviousMonthSchedule] = useState([]);
+  const [loadingPreviousMonthSchedule, setLoadingPreviousMonthSchedule] = useState(false);
+  const [previousMonthScheduleError, setPreviousMonthScheduleError] = useState("");
   const [kelompokJadwal, setKelompokJadwal] = useState([]);
   const [anggotaKelompok, setAnggotaKelompok] = useState({});
+  const [mobileSelectedDay, setMobileSelectedDay] = useState(new Date().getDate());
+  const [mobileGroupFilter, setMobileGroupFilter] = useState("all");
+  const [mobileSdmSearch, setMobileSdmSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [generatingSchedule, setGeneratingSchedule] = useState(false);
@@ -158,6 +164,9 @@ export default function BuatJadwal() {
   useEffect(() => {
     if (selectedPergantianDay > jumlahHari) setSelectedPergantianDay(jumlahHari);
   }, [jumlahHari, selectedPergantianDay]);
+  useEffect(() => {
+    setMobileSelectedDay(day => Math.min(day, jumlahHari));
+  }, [jumlahHari]);
 
   useEffect(() => {
     if (!hasMounted) return;
@@ -171,6 +180,24 @@ export default function BuatJadwal() {
       setBebanDokter([]);
       try {
         const previousMonthDate = new Date(tahun, bulan - 2, 1);
+        setPreviousMonthSchedule([]);
+        setPreviousMonthScheduleError("");
+        setLoadingPreviousMonthSchedule(true);
+        fetch(`/api/jadwal?bulan=${previousMonthDate.getMonth() + 1}&tahun=${previousMonthDate.getFullYear()}&ruangan=${encodeURIComponent(header.ruangan)}`)
+          .then(async response => {
+            if (!response.ok) throw new Error("Gagal memuat jadwal bulan sebelumnya.");
+            const rows = await response.json();
+            if (!Array.isArray(rows)) throw new Error("Data jadwal bulan sebelumnya tidak valid.");
+            if (active) setPreviousMonthSchedule(rows);
+          })
+          .catch(error => {
+            if (!active) return;
+            console.error("Gagal memuat riwayat jadwal bulan sebelumnya:", error);
+            setPreviousMonthScheduleError("Riwayat bulan sebelumnya tidak dapat dimuat.");
+          })
+          .finally(() => {
+            if (active) setLoadingPreviousMonthSchedule(false);
+          });
         const analyticsParams = new URLSearchParams({
           tipe: "bulanan",
           bulan: String(previousMonthDate.getMonth() + 1),
@@ -533,6 +560,85 @@ export default function BuatJadwal() {
     if (isHoliday2027(tahun, bulan, day) && !statusAbsensi.includes(normalizeScheduleLabel(symbol))) return "";
     return symbol && !isDoctorSymbolUnavailable(symbol, day) ? symbol : "";
   };
+  const previousMonthScheduleMap = useMemo(() => new Map(
+    previousMonthSchedule.map(row => [`${row.sdm_id}-${Number(row.tanggal)}`, String(row.simbol || "").trim()]),
+  ), [previousMonthSchedule]);
+  const getScheduleValueOnDate = (sdm, date) => {
+    const dateKey = format(date, "yyyy-MM-dd");
+    const leave = dataCutiSDM.find(record =>
+      normalizeScheduleLabel(record.status_acc) === "DISETUJUI"
+      && normalizeScheduleLabel(record.nama_sdm) === normalizeScheduleLabel(sdm.nama)
+      && dateKey >= String(record.tgl_mulai || "")
+      && dateKey <= String(record.tgl_selesai || "")
+    );
+    if (leave) return String(leave.jenis_cuti || "").trim();
+
+    if (date.getFullYear() === tahun && date.getMonth() === bulan - 1) {
+      return String(isiJadwal[`${sdm.id}-${date.getDate()}`] || "").trim();
+    }
+    const previousMonthDate = new Date(tahun, bulan - 2, 1);
+    if (date.getFullYear() === previousMonthDate.getFullYear() && date.getMonth() === previousMonthDate.getMonth()) {
+      return previousMonthScheduleMap.get(`${sdm.id}-${date.getDate()}`) || "";
+    }
+    return "";
+  };
+  const getScheduleHistoryDescription = (symbol, date) => {
+    const normalizedSymbol = normalizeScheduleLabel(symbol);
+    if (!normalizedSymbol) {
+      const dateKey = format(date, "yyyy-MM-dd");
+      const holidayName = date.getFullYear() === 2027 ? hariLibur2027[dateKey] : "";
+      if (getDay(date) === 0 && holidayName) return `Libur Minggu · ${holidayName}`;
+      if (getDay(date) === 0) return "Libur Minggu";
+      if (holidayName) return `Hari libur nasional · ${holidayName}`;
+      if (date.getFullYear() === 2026 && hariLibur2026.has(dateKey)) return "Hari libur nasional";
+      return "Tidak ada simbol tersimpan";
+    }
+
+    const absenceDescriptions = {
+      L: "Libur",
+      CT: "Cuti tahunan",
+      CS: "Sakit",
+      CM: "Cuti melahirkan",
+      DL: "Dinas luar",
+    };
+    if (statusAbsensi.includes(normalizedSymbol)) {
+      return `${normalizedSymbol}${absenceDescriptions[normalizedSymbol] ? ` · ${absenceDescriptions[normalizedSymbol]}` : " · Kode absensi"}`;
+    }
+
+    const matchingDoctors = dataMasterDokter.filter(doctor =>
+      normalizeScheduleLabel(doctor.simbol_praktik) === normalizedSymbol
+      && doctorWorksOnDate(doctor, date.getDate(), date.getMonth() + 1, date.getFullYear())
+      && !dataCutiDokter.some(leave => doctorLeaveMatches(doctor, leave, format(date, "yyyy-MM-dd")))
+    );
+    const doctorNames = [...new Set(matchingDoctors.map(doctor => String(doctor.nama_dokter || "").trim()).filter(Boolean))];
+    const descriptions = [...new Set(dataMasterDokter
+      .filter(doctor => normalizeScheduleLabel(doctor.simbol_praktik) === normalizedSymbol)
+      .map(doctor => String(doctor.keterangan_simbol || "").trim())
+      .filter(Boolean))];
+    const detail = doctorNames.length
+      ? `Dokter: ${doctorNames.slice(0, 3).join(", ")}${doctorNames.length > 3 ? ` +${doctorNames.length - 3}` : ""}`
+      : descriptions.join("; ");
+    return `${symbol}${detail ? ` · ${detail}` : ""}`;
+  };
+  const getLastPreviousWorkingAssignment = (sdm, day) => {
+    const selectedDate = new Date(tahun, bulan - 1, day);
+    const previousMonthDate = new Date(tahun, bulan - 2, 1);
+    const searchLimit = day - 1 + getDaysInMonth(previousMonthDate);
+    for (let offset = 1; offset <= searchLimit; offset++) {
+      const date = new Date(selectedDate);
+      date.setDate(selectedDate.getDate() - offset);
+      const dateKey = format(date, "yyyy-MM-dd");
+      const isHoliday = getDay(date) === 0
+        || (date.getFullYear() === 2026 && hariLibur2026.has(dateKey))
+        || Boolean(hariLibur2027[dateKey]);
+      if (isHoliday) continue;
+
+      const symbol = getScheduleValueOnDate(sdm, date);
+      if (!symbol || statusAbsensi.includes(normalizeScheduleLabel(symbol))) continue;
+      return { date, symbol };
+    }
+    return null;
+  };
 
   const removeUnavailableDoctorAssignments = schedule => Object.fromEntries(
     Object.entries(schedule).filter(([key, symbol]) => {
@@ -633,6 +739,84 @@ export default function BuatJadwal() {
       if (symbol === "P" && normalizedJabatan === "ADMIN" && isSunday) return false;
       return true;
     });
+  };
+
+  const handleScheduleSymbolChange = (sdm, day, value) => {
+    const key = `${sdm.id}-${day}`;
+    if (value === "__HAPUS__") {
+      const nextIsiJadwal = { ...isiJadwal };
+      delete nextIsiJadwal[key];
+      updateIsiJadwal(nextIsiJadwal);
+      return;
+    }
+    updateIsiJadwal({ ...isiJadwal, [key]: value.toUpperCase() });
+  };
+
+  const renderScheduleSymbolSelect = (sdm, day, currentVal, autoVal, isHoliday, isMobile = false) => {
+    const holidayName = getHoliday2027Name(tahun, bulan, day);
+    const title = holidayName
+      ? `${holidayName}. Penugasan simbol dokter tidak tersedia.`
+      : currentVal
+        ? `${currentVal}: dipakai ${getSymbolAssistantCount(currentVal, day)} SDM pada tanggal ${day}`
+        : "Pilih simbol dokter";
+
+    return (
+      <select
+        value={currentVal}
+        title={title}
+        aria-label={`Pilih simbol untuk ${sdm.nama} tanggal ${day}`}
+        disabled={!!autoVal || loading || generatingSchedule || approvingDraft}
+        onChange={event => handleScheduleSymbolChange(sdm, day, event.target.value)}
+        className={`dropdown-select bg-transparent text-center font-bold outline-none appearance-none cursor-pointer disabled:cursor-not-allowed ${
+          isMobile
+            ? `h-12 w-full rounded-xl border border-slate-300 px-3 text-sm ${autoVal ? "text-red-600 font-black" : "text-slate-900"}`
+            : `h-8 text-[10px] ${autoVal ? "text-red-600 font-black" : "text-slate-900"}`
+        }`}
+      >
+        <option value="">-</option>
+        <option value="__HAPUS__">Hapus simbol</option>
+        <optgroup label="ABSENSI">
+          {statusAbsensi.map(symbol => <option key={symbol} value={symbol}>{symbol}</option>)}
+        </optgroup>
+        {!isHoliday && (
+          <optgroup label="DOKTER (CERDAS)">
+            {getSimbolHarian(day, currentVal, sdm.jabatan).map(symbol => {
+              const assistantCount = getSymbolAssistantCount(symbol, day);
+              const doctorsOnLeave = getDoctorsOnLeaveForSymbol(symbol, day);
+              const optionColor = doctorsOnLeave.length
+                ? { backgroundColor: "#e9d5ff", color: "#581c87" }
+                : assistantCount === 0
+                  ? { backgroundColor: "#fecaca", color: "#7f1d1d" }
+                  : assistantCount === 1
+                    ? { backgroundColor: "#d1fae5", color: "#064e3b" }
+                    : { backgroundColor: "#fef3c7", color: "#78350f" };
+              const optionTitle = [
+                `Dipakai ${assistantCount} SDM pada tanggal ${day}`,
+                doctorsOnLeave.length
+                  ? `Dokter cuti: ${doctorsOnLeave.map(doctor => doctor.nama_dokter).join(", ")}`
+                  : "",
+                isDoctorSymbolUnavailable(symbol, day)
+                  ? "Tidak dapat dipilih karena semua dokter dengan simbol ini sedang cuti"
+                  : "",
+              ].filter(Boolean).join(". ");
+              return (
+                <option
+                  key={symbol}
+                  value={symbol}
+                  title={optionTitle}
+                  style={optionColor}
+                  disabled={isDoctorSymbolUnavailable(symbol, day)}
+                >
+                  {symbol}
+                </option>
+              );
+            })}
+            <option value="M">M</option>
+            <option value="T">T</option>
+          </optgroup>
+        )}
+      </select>
+    );
   };
 
   const getSymbolAssistantCount = (symbol, day) =>
@@ -1765,7 +1949,148 @@ export default function BuatJadwal() {
             </div>
           </div>
 
-          <div id="grouped-schedule-tables" className="space-y-5">
+          <section className="mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 lg:hidden print:hidden">
+            <div className="mb-4">
+              <h2 className="text-sm font-black uppercase tracking-wide text-blue-950">Editor Jadwal HP</h2>
+              <p className="mt-1 text-xs leading-relaxed text-blue-900">Pilih tanggal, lalu atur simbol setiap SDM. Riwayat tanggal sebelumnya dan penugasan dokter terakhir ditampilkan di tiap kartu.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-bold text-slate-700">
+                Tanggal jadwal
+                <select
+                  value={mobileSelectedDay}
+                  onChange={event => setMobileSelectedDay(Number(event.target.value))}
+                  className="mt-1 block h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                >
+                  {Array.from({ length: jumlahHari }, (_, index) => index + 1).map(day => {
+                    const date = new Date(tahun, bulan - 1, day);
+                    return <option key={day} value={day}>{day} {daftarBulan[bulan - 1]} · {namaHariLengkap[getDay(date)]}</option>;
+                  })}
+                </select>
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Kelompok SDM
+                <select
+                  value={mobileGroupFilter}
+                  onChange={event => setMobileGroupFilter(event.target.value)}
+                  className="mt-1 block h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="all">Semua kelompok</option>
+                  {kelompokDenganAnggota.map(group => <option key={group.id} value={group.id}>{group.nama}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-bold text-slate-700 sm:col-span-2">
+                Cari SDM
+                <input
+                  type="search"
+                  value={mobileSdmSearch}
+                  onChange={event => setMobileSdmSearch(event.target.value)}
+                  placeholder="Nama atau jabatan"
+                  className="mt-1 block h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                />
+              </label>
+            </div>
+            {loadingPreviousMonthSchedule && (
+              <p role="status" className="mt-3 text-xs font-semibold text-blue-900">Memuat riwayat jadwal bulan sebelumnya...</p>
+            )}
+            {previousMonthScheduleError && (
+              <p role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                {previousMonthScheduleError} Riwayat yang memerlukan bulan sebelumnya mungkin belum lengkap.
+              </p>
+            )}
+            <div className="mt-4 space-y-3">
+              {kelompokDenganAnggota
+                .filter(group => mobileGroupFilter === "all" || group.id === mobileGroupFilter)
+                .flatMap(group => group.anggota
+                  .filter(sdm => {
+                    const query = normalizeScheduleLabel(mobileSdmSearch);
+                    return !query
+                      || normalizeScheduleLabel(sdm.nama).includes(query)
+                      || normalizeScheduleLabel(sdm.jabatan).includes(query);
+                  })
+                  .map(sdm => {
+                    const autoVal = getAutoCutiValue(sdm.nama, mobileSelectedDay);
+                    const currentVal = autoVal || getScheduleSymbol(sdm.id, mobileSelectedDay) || "";
+                    const isHoliday = isHoliday2027(tahun, bulan, mobileSelectedDay);
+                    const activeUntil = sdm.tanggal_akhir_kerja
+                      ? new Date(sdm.tanggal_akhir_kerja)
+                      : sdm.last_mutasi ? new Date(sdm.last_mutasi) : null;
+                    const isAfterActive = activeUntil
+                      ? new Date(tahun, bulan - 1, mobileSelectedDay) > activeUntil
+                      : false;
+                    const calendarPreviousDate = new Date(tahun, bulan - 1, mobileSelectedDay - 1);
+                    const calendarPreviousSymbol = getScheduleValueOnDate(sdm, calendarPreviousDate);
+                    const lastAssignment = getLastPreviousWorkingAssignment(sdm, mobileSelectedDay);
+                    const comparison = symbol => {
+                      const normalizedHistory = normalizeScheduleLabel(symbol);
+                      if (!normalizedHistory || statusAbsensi.includes(normalizedHistory)) {
+                        return "Tidak ada penugasan dokter pada tanggal tersebut.";
+                      }
+                      if (!currentVal || statusAbsensi.includes(normalizeScheduleLabel(currentVal))) {
+                        return "Pilih simbol dokter untuk membandingkan.";
+                      }
+                      return normalizeScheduleLabel(currentVal) === normalizedHistory
+                        ? "Sama dengan simbol yang dipilih."
+                        : `Berbeda dari simbol yang dipilih (${currentVal}).`;
+                    };
+
+                    return (
+                      <article key={sdm.id} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-black uppercase text-slate-900">{sdm.nama}</p>
+                            <p className="mt-0.5 text-xs font-semibold text-slate-600">{sdm.jabatan}</p>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-black text-slate-700">
+                            {group.nama}
+                          </span>
+                        </div>
+                        <div className="mt-3 flex items-center gap-2">
+                          <div className="min-w-0 flex-1">
+                            {isAfterActive
+                              ? <p className="rounded-xl bg-slate-100 px-3 py-3 text-center text-sm font-bold text-slate-500">- · Tidak aktif</p>
+                              : renderScheduleSymbolSelect(sdm, mobileSelectedDay, currentVal, autoVal, isHoliday, true)}
+                          </div>
+                        </div>
+                        {autoVal && <p className="mt-2 text-[11px] font-bold text-red-600">Diisi otomatis berdasarkan cuti yang disetujui.</p>}
+                        {isHoliday && <p className="mt-2 text-[11px] font-bold text-red-600">{getHoliday2027Name(tahun, bulan, mobileSelectedDay)}</p>}
+                        <div className="mt-3 space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
+                          <div>
+                            <p className="font-black text-slate-700">Tanggal sebelumnya · {format(calendarPreviousDate, "d MMM", { locale: id })}</p>
+                            <p className="mt-0.5 font-semibold text-slate-900">{getScheduleHistoryDescription(calendarPreviousSymbol, calendarPreviousDate)}</p>
+                            <p className="mt-0.5 text-slate-600">{comparison(calendarPreviousSymbol)}</p>
+                          </div>
+                          <div className="border-t border-slate-200 pt-2">
+                            <p className="font-black text-slate-700">Terakhir bertugas</p>
+                            {lastAssignment ? (
+                              <>
+                                <p className="mt-0.5 font-semibold text-slate-900">
+                                  {format(lastAssignment.date, "d MMM yyyy", { locale: id })} · {getScheduleHistoryDescription(lastAssignment.symbol, lastAssignment.date)}
+                                </p>
+                                <p className="mt-0.5 text-slate-600">{comparison(lastAssignment.symbol)}</p>
+                              </>
+                            ) : (
+                              <p className="mt-0.5 text-slate-600">Tidak ditemukan penugasan dokter sebelumnya dalam periode yang dimuat.</p>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  }))}
+              {kelompokDenganAnggota
+                .filter(group => mobileGroupFilter === "all" || group.id === mobileGroupFilter)
+                .every(group => !group.anggota.some(sdm => {
+                  const query = normalizeScheduleLabel(mobileSdmSearch);
+                  return !query
+                    || normalizeScheduleLabel(sdm.nama).includes(query)
+                    || normalizeScheduleLabel(sdm.jabatan).includes(query);
+                })) && (
+                  <p className="rounded-xl bg-white p-4 text-center text-xs font-semibold text-slate-500">Tidak ada SDM yang cocok dengan pencarian.</p>
+                )}
+            </div>
+          </section>
+
+          <div id="grouped-schedule-tables" className="hidden space-y-5 lg:block print:block">
             {kelompokDenganAnggota.map((group, groupIndex) => {
               const groupLegend = getKeteranganSimbolTerkelompok(group.anggota);
               const profesiKelompok = [...new Map(group.anggota.map(sdm => {
@@ -1858,67 +2183,7 @@ export default function BuatJadwal() {
                                 <td key={i} className="border border-black p-0 cell-input">
                                   <div className="no-print">
                                     <div className="relative inline-block group">
-                                      <select
-                                        value={currentVal}
-                                        title={getHoliday2027Name(tahun, bulan, tgl)
-                                          ? `${getHoliday2027Name(tahun, bulan, tgl)}. Penugasan simbol dokter tidak tersedia.`
-                                          : currentVal
-                                            ? `${currentVal}: dipakai ${getSymbolAssistantCount(currentVal, tgl)} SDM pada tanggal ${tgl}`
-                                            : "Pilih simbol dokter"}
-                                        disabled={!!autoVal}
-                                        onChange={e => {
-                                          const key = `${sdm.id}-${tgl}`;
-                                          if (e.target.value === "__HAPUS__") {
-                                            const nextIsiJadwal = { ...isiJadwal };
-                                            delete nextIsiJadwal[key];
-                                            updateIsiJadwal(nextIsiJadwal);
-                                            return;
-                                          }
-                                          updateIsiJadwal({ ...isiJadwal, [key]: e.target.value.toUpperCase() });
-                                        }}
-                                        className={`dropdown-select bg-transparent text-center font-bold text-[10px] h-8 outline-none appearance-none cursor-pointer ${autoVal ? 'text-red-600 font-black' : 'text-slate-900'}`}
-                                      >
-                                        <option value="">-</option>
-                                        <option value="__HAPUS__">Hapus simbol</option>
-                                        <optgroup label="ABSENSI">
-                                          {statusAbsensi.map(s => <option key={s} value={s}>{s}</option>)}
-                                        </optgroup>
-                                        {!isHoliday && <optgroup label="DOKTER (CERDAS)">
-                                          {getSimbolHarian(tgl, currentVal, sdm.jabatan).map(s => {
-                                            const assistantCount = getSymbolAssistantCount(s, tgl);
-                                            const doctorsOnLeave = getDoctorsOnLeaveForSymbol(s, tgl);
-                                            const optionColor = doctorsOnLeave.length
-                                              ? { backgroundColor: "#e9d5ff", color: "#581c87" }
-                                              : assistantCount === 0
-                                                ? { backgroundColor: "#fecaca", color: "#7f1d1d" }
-                                                : assistantCount === 1
-                                                  ? { backgroundColor: "#d1fae5", color: "#064e3b" }
-                                                  : { backgroundColor: "#fef3c7", color: "#78350f" };
-                                            const optionTitle = [
-                                              `Dipakai ${assistantCount} SDM pada tanggal ${tgl}`,
-                                              doctorsOnLeave.length
-                                                ? `Dokter cuti: ${doctorsOnLeave.map(doctor => doctor.nama_dokter).join(", ")}`
-                                                : "",
-                                              isDoctorSymbolUnavailable(s, tgl)
-                                                ? "Tidak dapat dipilih karena semua dokter dengan simbol ini sedang cuti"
-                                                : "",
-                                            ].filter(Boolean).join(". ");
-                                            return (
-                                              <option
-                                                key={s}
-                                                value={s}
-                                                title={optionTitle}
-                                                style={optionColor}
-                                                disabled={isDoctorSymbolUnavailable(s, tgl)}
-                                              >
-                                                {s}
-                                              </option>
-                                            );
-                                          })}
-                                          <option value="M">M</option>
-                                          <option value="T">T</option>
-                                        </optgroup>}
-                                      </select>
+                                      {renderScheduleSymbolSelect(sdm, tgl, currentVal, autoVal, isHoliday)}
                                     </div>
                                   </div>
                                   <span className="hidden print:block font-bold text-[9px] truncate">{currentVal}</span>

@@ -84,6 +84,13 @@ const getBerhalanganLabel = (value) => {
   return labels[status.toUpperCase()] || status;
 };
 
+const normalizeDoctorName = value => String(value || "")
+  .replace(/\./g, "")
+  .replace(/\s+/g, " ")
+  .trim()
+  .toLocaleUpperCase("id-ID");
+const excludedPolyclinicDoctorNames = new Set(["DR KADEK SINTHIA G"]);
+
 const normalisasiSimbolTampilan = (value) => String(value || "")
   .trim()
   .replace(/[^A-Za-z0-9]+/g, " ")
@@ -124,6 +131,14 @@ const getJamJakarta = (value) => {
   }).formatToParts(date);
   const values = Object.fromEntries(parts.map(({ type, value: partValue }) => [type, partValue]));
   return `${values.hour}:${values.minute}`;
+};
+const getScheduledStartMinutes = (value) => {
+  const match = String(value || "").match(/(?:^|\D)(\d{1,2})[:.](\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
 };
 const getStatusMutuPraktik = (jamPraktik, jamMulaiAktual) => {
   const jadwal = String(jamPraktik || "08:00").match(/(?:^|\D)(\d{1,2})[:.](\d{2})/);
@@ -185,24 +200,133 @@ const LiveClock = () => {
   );
 };
 
-const BannerPengingat = ({ doctors }) => {
-  const belumDiisi = doctors.filter((doctor) =>
-    !doctor.jam_mulai_aktual
-    && !doctor.isCuti
+const BannerPengingat = ({ doctors, selectedDate }) => {
+  const [expanded, setExpanded] = useState(false);
+  const [clockNow, setClockNow] = useState(null);
+
+  useEffect(() => {
+    const updateClock = () => setClockNow(new Date());
+    updateClock();
+    const timer = setInterval(updateClock, 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const eligibleDoctors = doctors.filter(doctor =>
+    !doctor.isCuti
+    && !doctor.is_berhalangan
     && String(doctor.ruangan || "POLIKLINIK").trim().toUpperCase() === "POLIKLINIK"
   );
+  if (eligibleDoctors.length === 0) return null;
 
-  if (belumDiisi.length === 0) return null;
+  const today = getTanggalJakarta();
+  const currentTime = clockNow ? getJamJakarta(clockNow) : "";
+  const currentMinutes = currentTime
+    ? Number(currentTime.slice(0, 2)) * 60 + Number(currentTime.slice(3, 5))
+    : null;
+  const statusOrder = { overdue: 0, due: 1, past_missing: 2, schedule_unset: 3, upcoming: 4, recorded: 5 };
+  const reminders = eligibleDoctors.map(doctor => {
+    const scheduledMinutes = getScheduledStartMinutes(doctor.jam_praktik);
+    let status = "upcoming";
+    if (doctor.jam_mulai_aktual) {
+      status = "recorded";
+    } else if (selectedDate < today) {
+      status = "past_missing";
+    } else if (scheduledMinutes === null) {
+      status = "schedule_unset";
+    } else if (selectedDate === today && currentMinutes !== null && currentMinutes >= scheduledMinutes) {
+      status = currentMinutes - scheduledMinutes > 15 ? "overdue" : "due";
+    }
+
+    return { doctor, status };
+  }).sort((a, b) => statusOrder[a.status] - statusOrder[b.status]);
+
+  const countStatus = status => reminders.filter(item => item.status === status).length;
+  const recordedCount = countStatus("recorded");
+  const dueCount = countStatus("due");
+  const overdueCount = countStatus("overdue");
+  const pastMissingCount = countStatus("past_missing");
+  const upcomingCount = countStatus("upcoming");
+  const scheduleUnsetCount = countStatus("schedule_unset");
+  const needsAttentionCount = dueCount + overdueCount + pastMissingCount;
+  const summaryClass = overdueCount
+    ? "border-red-200 bg-red-50"
+    : needsAttentionCount || scheduleUnsetCount
+      ? "border-amber-200 bg-amber-50"
+      : recordedCount === reminders.length
+        ? "border-emerald-200 bg-emerald-50"
+        : "border-slate-200 bg-white";
+  const statusStyles = {
+    recorded: "bg-emerald-100 text-emerald-800",
+    overdue: "bg-red-100 text-red-800",
+    due: "bg-amber-100 text-amber-900",
+    past_missing: "bg-amber-100 text-amber-900",
+    schedule_unset: "bg-violet-100 text-violet-800",
+    upcoming: "bg-slate-100 text-slate-700",
+  };
+  const statusLabels = {
+    recorded: item => `Tercatat · ${getJamJakarta(item.doctor.jam_mulai_aktual) || "--:--"}`,
+    overdue: item => `Terlambat dicatat · jadwal ${item.doctor.jam_praktik}`,
+    due: item => `Perlu dicatat · jadwal ${item.doctor.jam_praktik}`,
+    past_missing: () => "Belum tercatat",
+    schedule_unset: () => "Jam praktik belum diatur",
+    upcoming: item => `Belum waktunya · jadwal ${item.doctor.jam_praktik}`,
+  };
+  const dateLabel = format(parseISO(selectedDate), "EEEE, dd MMMM yyyy", { locale: id });
 
   return (
-    <div role="status" className="rounded-2xl border border-red-200 bg-red-100 px-5 py-4 text-red-900 shadow-sm">
-      <p className="text-xs font-black uppercase tracking-wide">
-        ⚠️ Terdapat {belumDiisi.length} dokter yang belum diisi jam praktiknya pada tanggal ini.
-      </p>
-      <p className="mt-1 text-xs font-semibold">
-        {belumDiisi.map((doctor) => `${doctor.nama_dokter} (Poli ${doctor.klinik})`).join(", ")}
-      </p>
-    </div>
+    <section aria-label="Status pencatatan jam praktik" className={`rounded-2xl border px-4 py-4 shadow-sm sm:px-5 ${summaryClass}`}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-xs font-black uppercase tracking-wide text-slate-900">
+            Status jam praktik · {dateLabel}
+          </h2>
+          <p role="status" aria-live="polite" className="mt-1 text-xs font-semibold text-slate-700">
+            {overdueCount > 0
+              ? `${overdueCount} praktik terlambat dicatat`
+              : needsAttentionCount > 0
+                ? `${needsAttentionCount} praktik perlu dicatat`
+                : recordedCount === reminders.length
+                  ? "Semua jam praktik sudah tercatat"
+                  : scheduleUnsetCount > 0
+                    ? `${scheduleUnsetCount} jadwal belum memiliki jam praktik`
+                    : "Menunggu waktu praktik"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setExpanded(value => !value)}
+          aria-expanded={expanded}
+          aria-controls="practice-reminder-details"
+          className="w-fit rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-black uppercase text-slate-700 hover:bg-slate-100"
+        >
+          {expanded ? "Tutup rincian" : `Lihat rincian (${reminders.length})`}
+        </button>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2 text-[9px] font-black uppercase">
+        <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-emerald-800">Tercatat {recordedCount}</span>
+        {overdueCount > 0 && <span className="rounded-full bg-red-100 px-2.5 py-1 text-red-800">Terlambat {overdueCount}</span>}
+        {dueCount + pastMissingCount > 0 && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-900">Perlu dicatat {dueCount + pastMissingCount}</span>}
+        {upcomingCount > 0 && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">Belum waktunya {upcomingCount}</span>}
+        {scheduleUnsetCount > 0 && <span className="rounded-full bg-violet-100 px-2.5 py-1 text-violet-800">Jam belum diatur {scheduleUnsetCount}</span>}
+      </div>
+
+      {expanded && (
+        <ul id="practice-reminder-details" className="mt-3 grid gap-2 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-3">
+          {reminders.map(({ doctor, status }) => (
+            <li key={`${doctor.id || doctor.nama_dokter}-${doctor.klinik}`} className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-[10px] font-black text-slate-800">{doctor.nama_dokter}</p>
+                <p className="truncate text-[9px] font-medium text-slate-500">{doctor.klinik}</p>
+              </div>
+              <span className={`shrink-0 rounded-full px-2 py-1 text-[8px] font-black ${statusStyles[status]}`}>
+                {statusLabels[status]({ doctor })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 };
 
@@ -1160,6 +1284,7 @@ export default function ViewJadwalPublic() {
   const [isModalSopOpen, setIsModalSopOpen] = useState(false);
   const [isModalSarprasOpen, setIsModalSarprasOpen] = useState(false);
   const [isQuickServicesOpen, setIsQuickServicesOpen] = useState(false);
+  const [activeWidgetTab, setActiveWidgetTab] = useState("meeting");
   const [activeSopTab, setActiveSopTab] = useState("list");
   const [searchSopTerm, setSearchSopTerm] = useState("");
   const [sopSessionRoom, setSopSessionRoom] = useState("");
@@ -1421,19 +1546,6 @@ export default function ViewJadwalPublic() {
       alert("ID dokter tidak valid.");
       return;
     }
-    const sampleLimit = getPoliSampleLimit(dok.klinik);
-    if (sampleLimit !== null) {
-      if (!quotaDataReady) {
-        alert(errorImutQuota?.message || "Kuota sampel IMUT belum dapat diverifikasi. Coba lagi sebentar.");
-        return;
-      }
-      const sampleCount = getMonthlyImutSampleCount(dataImutQuota?.rekap, dok.klinik, "sampelKehadiran");
-      if (sampleCount >= sampleLimit) {
-        alert("Kuota sampel IMUT untuk poli ini telah terpenuhi.");
-        return;
-      }
-    }
-
     let waktuManual = jamMulaiManual;
     if (selectedDateFull < getTanggalJakarta() && !waktuManual) {
       waktuManual = window.prompt("Masukkan jam mulai praktik pada tanggal tersebut (HH:mm):") || "";
@@ -1468,9 +1580,6 @@ export default function ViewJadwalPublic() {
             : item
         )
       } : current, { revalidate: false });
-      void mutateImutQuota().catch((error) => {
-        console.error("Gagal memperbarui rekap kuota IMUT:", error);
-      });
       setManualDoctorId(null);
       setManualStartTime("");
     } catch (error) {
@@ -1491,20 +1600,6 @@ export default function ViewJadwalPublic() {
     if (!Number.isSafeInteger(dokterId) || dokterId <= 0) {
       alert("ID dokter tidak valid.");
       return;
-    }
-    if (!dok.jam_mulai_aktual) {
-      const sampleLimit = getPoliSampleLimit(dok.klinik);
-      if (sampleLimit !== null) {
-        if (!quotaDataReady) {
-          alert(errorImutQuota?.message || "Kuota sampel IMUT belum dapat diverifikasi. Coba lagi sebentar.");
-          return;
-        }
-        const sampleCount = getMonthlyImutSampleCount(dataImutQuota?.rekap, dok.klinik, "sampelKehadiran");
-        if (sampleCount >= sampleLimit) {
-          alert("Kuota sampel IMUT untuk poli ini telah terpenuhi.");
-          return;
-        }
-      }
     }
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(jamPraktik)) {
       alert("Pilih jam praktik yang valid.");
@@ -1535,11 +1630,6 @@ export default function ViewJadwalPublic() {
             : item
         )
       } : current, { revalidate: false });
-      if (!dok.jam_mulai_aktual) {
-        void mutateImutQuota().catch((error) => {
-          console.error("Gagal memperbarui rekap kuota IMUT:", error);
-        });
-      }
       setEditingJamPraktik((previous) => ({ ...previous, [cardKey]: false }));
       setManualDoctorId(null);
       setManualStartTime("");
@@ -1667,18 +1757,29 @@ export default function ViewJadwalPublic() {
 
   const labelHariIni = format(parseISO(selectedDateFull), "eeee, dd MMMM yyyy", { locale: id });
 
-  const groupedDokter = data?.dokterPraktik?.reduce((acc, dok) => {
+  const dokterUntukDitampilkan = Array.isArray(data?.dokterPraktik)
+    ? data.dokterPraktik.filter(dokter =>
+      !excludedPolyclinicDoctorNames.has(normalizeDoctorName(dokter.nama_dokter))
+    )
+    : [];
+  const groupedDokter = dokterUntukDitampilkan.reduce((acc, dok) => {
     const simbol = ambilGrupSimbolDokter(dok.simbol_praktik || dok.simbol || dok.klinik);
     if (!acc[simbol]) acc[simbol] = [];
     acc[simbol].push(dok);
     return acc;
   }, {});
   const hariPraktikTerpilih = format(parseISO(selectedDateFull), "eeee", { locale: id }).toUpperCase();
-  const dokterPraktikTanggalIni = Array.isArray(data?.dokterPraktik)
-    ? data.dokterPraktik.filter((dokter) =>
-      String(dokter.jadwal_hari || "").trim().toUpperCase() === hariPraktikTerpilih
-    )
-    : [];
+  const dokterPraktikTanggalIni = dokterUntukDitampilkan.filter(dokter =>
+    String(dokter.jadwal_hari || "").trim().toUpperCase() === hariPraktikTerpilih
+  );
+  const sdmCutiRows = Array.isArray(data?.sdmCuti) ? data.sdmCuti : [];
+  const sdmIzinRows = Array.isArray(data?.sdmIzinList) ? data.sdmIzinList : [];
+  const filteredSdmIzinRows = sdmIzinRows.filter(s =>
+    String(s.nama_sdm || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
+    || String(s.jenis_cuti || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
+  );
+  const pendingCutiCount = sdmCutiRows.filter(c => c.status_acc === "Menunggu").length;
+  const catWidgetNotificationCount = metmorEntries.length + pendingCutiCount + approvedSwapRows.length;
 
   return (
     <div className="fixed inset-0 overflow-y-auto bg-slate-50 font-sans z-[9999] pb-20 scrollbar-hide">
@@ -2258,97 +2359,244 @@ export default function ViewJadwalPublic() {
         {isQuickServicesOpen && (
           <section
             id="quick-services-panel"
-            aria-label="Widget layanan"
-            className="max-h-[min(72vh,36rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20"
+            aria-label="Widget informasi dan layanan"
+            className="relative max-h-[min(55vh,36rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20"
           >
             <div className="sticky top-0 flex items-center justify-between bg-gradient-to-r from-slate-950 to-emerald-900 px-4 py-4 text-white">
               <div className="min-w-0">
-                <div>
-                  <h2 className="text-sm font-bold">Akses Cepat</h2>
-                  <p className="mt-1 text-[11px] text-slate-300">Layanan informasi poliklinik</p>
-                </div>
+                <h2 className="text-sm font-bold">Info Poliklinik</h2>
+                <p className="mt-1 text-[11px] text-slate-300">Pesan penting dan akses layanan</p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsQuickServicesOpen(false)}
-                aria-label="Tutup widget layanan"
+                aria-label="Tutup widget informasi"
                 className="grid h-9 w-9 place-items-center rounded-xl text-slate-200 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/60"
               >
                 <X size={18} />
               </button>
             </div>
-            <nav aria-label="Layanan informasi dan referensi" className="grid grid-cols-2 gap-2 p-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsQuickServicesOpen(false);
-                  setIsModalImutOpen(true);
-                }}
-                className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                aria-haspopup="dialog"
-                aria-expanded={isModalImutOpen}
-                suppressHydrationWarning={true}
-              >
-                <PieChart size={19} className="text-emerald-700" />
-                <span className="text-xs font-bold text-slate-800">Capaian Mutu</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const room = getClientSessionRoom() || "POLIKLINIK";
-                  setSopSessionRoom(room);
-                  setSopForm((current) => ({ ...current, ruangan: room }));
-                  setIsQuickServicesOpen(false);
-                  setIsModalSopOpen(true);
-                }}
-                className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                aria-haspopup="dialog"
-                aria-expanded={isModalSopOpen}
-                suppressHydrationWarning={true}
-              >
-                <BookOpen size={19} className="text-emerald-700" />
-                <span className="text-xs font-bold text-slate-800">Buku Saku SOP</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsQuickServicesOpen(false);
-                  setIsModalSarprasOpen(true);
-                }}
-                className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                aria-haspopup="dialog"
-                aria-expanded={isModalSarprasOpen}
-                suppressHydrationWarning={true}
-              >
-                <Package size={19} className="text-emerald-700" />
-                <span className="text-xs font-bold text-slate-800">Sarpras Rawat Jalan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsQuickServicesOpen(false);
-                  handleOpenMetmor();
-                }}
-                className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                aria-haspopup="dialog"
-                aria-expanded={isMetmorModalOpen}
-                suppressHydrationWarning={true}
-              >
-                <ClipboardCheck size={19} className="text-emerald-700" />
-                <span className="text-xs font-bold text-slate-800">Meeting Morning</span>
-              </button>
+            <nav aria-label="Kategori widget informasi" role="tablist" className="grid grid-cols-2 gap-2 border-b border-slate-100 p-3">
+              {[
+                { id: "meeting", label: "Meeting Morning", count: metmorEntries.length },
+                { id: "leave", label: "Izin & Cuti", count: pendingCutiCount },
+                { id: "swap", label: "Tukar Asisten", count: approvedSwapRows.length },
+                { id: "services", label: "Akses Cepat", count: 0 },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`cat-widget-tab-${tab.id}`}
+                  role="tab"
+                  aria-selected={activeWidgetTab === tab.id}
+                  aria-controls="cat-widget-tabpanel"
+                  onClick={() => setActiveWidgetTab(tab.id)}
+                  className={`flex min-h-10 items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[11px] font-bold transition focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    activeWidgetTab === tab.id
+                      ? "bg-emerald-700 text-white shadow-sm"
+                      : "bg-slate-50 text-slate-600 hover:bg-emerald-50 hover:text-emerald-800"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count > 0 && (
+                    <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-[10px] ${activeWidgetTab === tab.id ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"}`}>
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              ))}
             </nav>
+            <div id="cat-widget-tabpanel" role="tabpanel" aria-labelledby={`cat-widget-tab-${activeWidgetTab}`} tabIndex={0} className="p-3 focus:outline-none">
+              {activeWidgetTab === "meeting" && (
+                <section aria-label="Informasi Meeting Morning">
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="rounded-lg bg-teal-50 p-2 text-teal-700"><ClipboardCheck size={17} /></span>
+                    <div>
+                      <h3 className="text-xs font-black text-slate-800">Meeting Morning</h3>
+                      <p className="text-[10px] font-semibold text-slate-500">{format(parseISO(selectedDateFull), "EEEE, dd MMMM yyyy", { locale: id })}</p>
+                    </div>
+                  </div>
+                  {metmorError ? (
+                    <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">Informasi Meeting Morning belum dapat dimuat.</p>
+                  ) : metmorEntries.length > 0 ? (
+                    <div className="space-y-2">
+                      {metmorEntries.map((entry, index) => (
+                        <article key={`${entry.tanggal}-${index}`} className="rounded-2xl border border-teal-100 bg-teal-50/60 p-3 shadow-sm">
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">{entry.informasi}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">Belum ada informasi Meeting Morning untuk tanggal ini.</p>
+                  )}
+                </section>
+              )}
+              {activeWidgetTab === "leave" && (
+                <section aria-label="Monitor izin dan cuti SDM">
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="rounded-lg bg-amber-50 p-2 text-amber-700"><CalendarIcon size={17} /></span>
+                    <div>
+                      <h3 className="text-xs font-black text-slate-800">Monitor Izin & Cuti SDM</h3>
+                      <p className="text-[10px] font-semibold text-slate-500">Pengajuan bulan ini dan bulan depan</p>
+                    </div>
+                  </div>
+                  <div className="mb-3 grid grid-cols-3 gap-1.5">
+                    <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-2 py-2 text-center text-[9px] font-black text-emerald-700">Disetujui<br />{sdmCutiRows.filter(c => c.status_acc === "Disetujui").length}</div>
+                    <div className="rounded-xl border border-amber-100 bg-amber-50 px-2 py-2 text-center text-[9px] font-black text-amber-700">Menunggu<br />{pendingCutiCount}</div>
+                    <div className="rounded-xl border border-red-100 bg-red-50 px-2 py-2 text-center text-[9px] font-black text-red-700">Ditolak<br />{sdmCutiRows.filter(c => c.status_acc === "Ditolak").length}</div>
+                  </div>
+                  <label className="mb-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                    <Search size={15} className="shrink-0 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Cari nama atau jenis izin..."
+                      aria-label="Cari pengajuan izin dan cuti"
+                      className="w-full bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-400"
+                      value={searchCutiTerm}
+                      onChange={(event) => setSearchCutiTerm(event.target.value)}
+                      suppressHydrationWarning={true}
+                    />
+                  </label>
+                  {filteredSdmIzinRows.length > 0 ? (
+                    <div className="max-h-[38vh] space-y-2 overflow-y-auto pr-1">
+                      {filteredSdmIzinRows.map((entry, index) => (
+                        <article key={`s-${index}`} className={`rounded-xl border-l-4 p-3 shadow-sm ${
+                          entry.status_acc === "Disetujui" || entry.status_acc === "Tercatat"
+                            ? "border-emerald-500 bg-emerald-50/70"
+                            : entry.status_acc === "Ditolak"
+                              ? "border-red-500 bg-red-50"
+                              : "border-amber-500 bg-amber-50/70"
+                        }`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-md bg-slate-900 px-2 py-1 text-[9px] font-black text-white">{entry.jenis_cuti}</span>
+                                <h4 className="truncate text-[11px] font-black uppercase text-slate-800">{entry.nama_sdm}</h4>
+                              </div>
+                              <p className="mt-1 text-[10px] font-semibold text-slate-500">{format(parseISO(entry.tgl_mulai), "dd MMM yyyy", { locale: id })} - {format(parseISO(entry.tgl_selesai), "dd MMM yyyy", { locale: id })}</p>
+                              {entry.alasan && <p className="mt-1 line-clamp-2 text-[10px] text-slate-600">{entry.alasan}</p>}
+                            </div>
+                            <span className="shrink-0 rounded-full bg-white/80 px-2 py-1 text-[9px] font-black text-slate-700">{entry.status_acc}</span>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                      {sdmIzinRows.length > 0 ? "Tidak ditemukan pengajuan dengan kata kunci tersebut." : "Tidak ada pengajuan izin/cuti/sakit dalam bulan ini atau bulan depan."}
+                    </p>
+                  )}
+                </section>
+              )}
+              {activeWidgetTab === "swap" && (
+                <section aria-label="Informasi tukar jadwal">
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="rounded-lg bg-sky-50 p-2 text-sky-700"><ArrowLeftRight size={17} /></span>
+                    <div>
+                      <h3 className="text-xs font-black text-slate-800">Keterangan Tukar Jadwal</h3>
+                      <p className="text-[10px] font-semibold text-slate-500">{format(parseISO(selectedDateFull), "EEEE, dd MMMM yyyy", { locale: id })}</p>
+                    </div>
+                  </div>
+                  {swapNotice && <p role="status" className="mb-2 rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-800">{swapNotice}</p>}
+                  {approvedSwapError ? (
+                    <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">{approvedSwapError}</p>
+                  ) : approvedSwapRows.length > 0 ? (
+                    <div className="space-y-2">
+                      {approvedSwapRows.map(entry => (
+                        <article key={entry.id} className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3">
+                          <span className="inline-flex rounded-full bg-emerald-100 px-2 py-1 text-[9px] font-black uppercase text-emerald-900">Tukar disetujui</span>
+                          <p className="mt-2 text-xs font-black text-slate-900">{entry.nama_sdm_a_terkini || entry.sdm_a_nama} ↔ {entry.nama_sdm_b_terkini || entry.sdm_b_nama}</p>
+                          <p className="mt-1 text-[10px] font-semibold text-slate-600">Shift: {entry.simbol_a || "-"} ↔ {entry.simbol_b || "-"}</p>
+                          <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700"><span className="font-black">Keterangan:</span> {entry.keterangan}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">Belum ada informasi tukar jadwal untuk tanggal ini.</p>
+                  )}
+                </section>
+              )}
+              {activeWidgetTab === "services" && (
+                <nav aria-label="Layanan informasi dan referensi" className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuickServicesOpen(false);
+                      setIsModalImutOpen(true);
+                    }}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    aria-haspopup="dialog"
+                    aria-expanded={isModalImutOpen}
+                    suppressHydrationWarning={true}
+                  >
+                    <PieChart size={19} className="text-emerald-700" />
+                    <span className="text-xs font-bold text-slate-800">Capaian Mutu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const room = getClientSessionRoom() || "POLIKLINIK";
+                      setSopSessionRoom(room);
+                      setSopForm((current) => ({ ...current, ruangan: room }));
+                      setIsQuickServicesOpen(false);
+                      setIsModalSopOpen(true);
+                    }}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    aria-haspopup="dialog"
+                    aria-expanded={isModalSopOpen}
+                    suppressHydrationWarning={true}
+                  >
+                    <BookOpen size={19} className="text-emerald-700" />
+                    <span className="text-xs font-bold text-slate-800">Buku Saku SOP</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuickServicesOpen(false);
+                      setIsModalSarprasOpen(true);
+                    }}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    aria-haspopup="dialog"
+                    aria-expanded={isModalSarprasOpen}
+                    suppressHydrationWarning={true}
+                  >
+                    <Package size={19} className="text-emerald-700" />
+                    <span className="text-xs font-bold text-slate-800">Sarpras Rawat Jalan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuickServicesOpen(false);
+                      handleOpenMetmor();
+                    }}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    aria-haspopup="dialog"
+                    aria-expanded={isMetmorModalOpen}
+                    suppressHydrationWarning={true}
+                  >
+                    <ClipboardCheck size={19} className="text-teal-700" />
+                    <span className="text-xs font-bold text-slate-800">Kelola Meeting Morning</span>
+                  </button>
+                </nav>
+              )}
+            </div>
           </section>
         )}
+        {isQuickServicesOpen && <div aria-hidden="true" className="mr-10 -mt-5 h-4 w-4 rotate-45 border-b border-r border-slate-200 bg-white" />}
         <button
           type="button"
           onClick={() => setIsQuickServicesOpen((open) => !open)}
-          aria-label={isQuickServicesOpen ? "Tutup menu layanan" : "Klik kucing untuk membuka layanan"}
+          aria-label={isQuickServicesOpen ? "Tutup widget informasi" : "Buka widget informasi poliklinik"}
           aria-expanded={isQuickServicesOpen}
           aria-controls={isQuickServicesOpen ? "quick-services-panel" : undefined}
-          className="group flex min-h-0 w-28 flex-col items-center gap-0 rounded-2xl bg-transparent p-0 text-slate-800 drop-shadow-[0_2px_3px_rgba(255,255,255,0.9)] transition-transform duration-300 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 sm:w-32"
+          className="group relative flex min-h-0 w-28 flex-col items-center gap-0 rounded-2xl bg-transparent p-0 text-slate-800 drop-shadow-[0_2px_3px_rgba(255,255,255,0.9)] transition-transform duration-300 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 sm:w-32"
           suppressHydrationWarning={true}
         >
+          {catWidgetNotificationCount > 0 && (
+            <span className="absolute right-4 top-1 z-10 grid h-6 min-w-6 place-items-center rounded-full border-2 border-white bg-rose-600 px-1 text-[10px] font-black text-white shadow-md" aria-label={`${catWidgetNotificationCount} pemberitahuan`}>
+              {catWidgetNotificationCount > 9 ? "9+" : catWidgetNotificationCount}
+            </span>
+          )}
           <Lottie
             src={catAnimationData}
             renderer="svg"
@@ -2357,76 +2605,28 @@ export default function ViewJadwalPublic() {
             autoplay
             loop
             aria-hidden="true"
-            className="h-24 w-24 sm:h-28 sm:w-28"
+            className="h-20 w-20 sm:h-24 sm:w-24"
           />
           <span className="pb-1 text-xs font-extrabold tracking-wide text-slate-900">
-            {isQuickServicesOpen ? "Tutup menu" : "Klik kucing"}
+            {isQuickServicesOpen ? "Tutup info" : "Info poliklinik"}
           </span>
         </button>
       </div>
 
-      {(metmorEntries.length > 0 || metmorError || approvedSwapRows.length > 0 || approvedSwapError || swapNotice) && (
-        <div className="mx-auto -mt-5 mb-6 grid w-[calc(100%-2rem)] max-w-7xl gap-4 lg:grid-cols-2">
-          {(metmorEntries.length > 0 || metmorError) && (
-            <section className="rounded-3xl border border-teal-100 bg-white p-5 shadow-xl sm:p-7">
-              <div className="mb-4 flex items-center gap-3">
-                <span className="rounded-xl bg-teal-50 p-2.5 text-teal-700"><ClipboardCheck size={21} /></span>
-                <div>
-                  <h2 className="text-sm font-black uppercase tracking-wide text-slate-800">Informasi Meeting Morning</h2>
-                  <p className="mt-1 text-[10px] font-bold uppercase text-slate-500">{format(parseISO(selectedDateFull), "EEEE, dd MMMM yyyy", { locale: id })}</p>
-                </div>
-              </div>
-              {metmorError ? (
-                <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">Informasi Meeting Morning belum dapat dimuat.</p>
-              ) : (
-                <div className="space-y-3">
-                  {metmorEntries.map((entry, index) => (
-                    <article key={`${entry.tanggal}-${index}`} className="rounded-2xl border border-teal-100 bg-teal-50/50 p-4 sm:p-5">
-                      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{entry.informasi}</p>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-          {(approvedSwapRows.length > 0 || approvedSwapError || swapNotice) && (
-            <section className="rounded-3xl border border-sky-200 bg-white p-5 shadow-xl sm:p-7">
-              <div className="mb-4 flex items-center gap-3">
-                <span className="rounded-xl bg-sky-50 p-2.5 text-sky-700"><ArrowLeftRight size={21} /></span>
-                <div>
-                  <h2 className="text-sm font-black uppercase tracking-wide text-slate-800">Keterangan Tukar Jadwal</h2>
-                  <p className="mt-1 text-[10px] font-bold uppercase text-slate-500">{format(parseISO(selectedDateFull), "EEEE, dd MMMM yyyy", { locale: id })}</p>
-                </div>
-              </div>
-              {swapNotice && (
-                <p role="status" className="mb-3 rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-800">{swapNotice}</p>
-              )}
-              {approvedSwapError ? (
-                <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">{approvedSwapError}</p>
-              ) : approvedSwapRows.length > 0 ? (
-                <div className="space-y-3">
-                  {approvedSwapRows.map(entry => (
-                    <article key={entry.id} className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4">
-                      <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-black uppercase text-emerald-900">Tukar disetujui</span>
-                      <p className="mt-2 text-sm font-black text-slate-900">
-                        {entry.nama_sdm_a_terkini || entry.sdm_a_nama} ↔ {entry.nama_sdm_b_terkini || entry.sdm_b_nama}
-                      </p>
-                      <p className="mt-1 text-xs font-semibold text-slate-600">
-                        Shift: {entry.simbol_a || "-"} ↔ {entry.simbol_b || "-"}
-                      </p>
-                      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
-                        <span className="font-black">Keterangan:</span> {entry.keterangan}
-                      </p>
-                    </article>
-                  ))}
-                </div>
-              ) : null}
-            </section>
-          )}
-        </div>
-      )}
-
       <div className="mx-auto max-w-7xl space-y-6 px-4 pb-10 sm:px-6 lg:px-8 -mt-12 relative z-10">
+        <section aria-label="Jadwal bulanan SDM" className="flex flex-col gap-4 rounded-2xl border border-emerald-200 bg-white p-4 shadow-lg shadow-slate-900/5 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-700"><CalendarIcon size={22} /></span>
+            <div>
+              <h2 className="text-sm font-black text-slate-900">Jadwal Bulanan SDM</h2>
+              <p className="mt-1 text-xs font-medium text-slate-600">Lihat jadwal dinas per kelompok dalam tampilan bulanan. Halaman jadwal bersifat hanya-baca.</p>
+            </div>
+          </div>
+          <a href="/shared/jadwal?ruangan=POLIKLINIK" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-xs font-black text-white transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2">
+            Buka Jadwal Bulanan
+          </a>
+        </section>
+
         <section aria-label="Aksi cepat" className="rounded-2xl border border-slate-200/80 bg-white p-3 shadow-lg shadow-slate-900/5 sm:p-4">
           <div className="mb-3 flex items-center justify-between px-1">
             <div>
@@ -2508,7 +2708,7 @@ export default function ViewJadwalPublic() {
         </section>
 
         {!loading && !dashboardError && (
-          <BannerPengingat doctors={dokterPraktikTanggalIni} />
+          <BannerPengingat doctors={dokterPraktikTanggalIni} selectedDate={selectedDateFull} />
         )}
 
         {/* GRID UNIT CONTAINER (GROUPED CARD) */}
@@ -2584,11 +2784,6 @@ export default function ViewJadwalPublic() {
                       dok.klinik,
                       "sampelWaktuTunggu"
                     );
-                    const lateQuotaReached = poliSampleLimit !== null
-                      && quotaDataReady
-                      && monthlyLateSampleCount >= poliSampleLimit;
-                    const lateQuotaUnavailable = poliSampleLimit !== null && !quotaDataReady;
-
                     return (
                       <div key={cardKey} className={`rounded-2xl border p-4 transition-all sm:p-5 ${isBerhalangan ? 'border-red-200 bg-red-50/60 opacity-80' : 'border-slate-200 bg-white hover:border-emerald-300 hover:shadow-md hover:shadow-slate-900/5'}`}>
                         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -2676,32 +2871,16 @@ export default function ViewJadwalPublic() {
                                 </span>
                               )}
                               {!dok.jam_mulai_aktual && !isBerhalangan && String(dok.ruangan || ruanganAktifGlobal).trim().toUpperCase() === "POLIKLINIK" && (
-                                <>
-                                  {(lateQuotaReached || lateQuotaUnavailable) && (
-                                    <span
-                                      role={lateQuotaReached ? "alert" : "status"}
-                                      className={`rounded-full px-2.5 py-1 text-[8px] font-black uppercase ${
-                                        lateQuotaReached ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
-                                      }`}
-                                    >
-                                      {lateQuotaReached
-                                        ? "Kuota sampel IMUT untuk poli ini telah terpenuhi."
-                                        : errorImutQuota
-                                          ? "Kuota IMUT gagal diverifikasi."
-                                          : "Memeriksa kuota sampel IMUT..."}
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMulaiPraktik(dok)}
-                                    disabled={startingDoctorId === Number(dok.id) || lateQuotaReached || lateQuotaUnavailable}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[8px] font-black uppercase text-white transition hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60"
-                                    suppressHydrationWarning={true}
-                                  >
-                                    {startingDoctorId === Number(dok.id) ? <Loader2 size={12} className="animate-spin" /> : <Clock size={12} />}
-                                    Mulai Praktik
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMulaiPraktik(dok)}
+                                  disabled={startingDoctorId === Number(dok.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[8px] font-black uppercase text-white transition hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60"
+                                  suppressHydrationWarning={true}
+                                >
+                                  {startingDoctorId === Number(dok.id) ? <Loader2 size={12} className="animate-spin" /> : <Clock size={12} />}
+                                  Mulai Praktik
+                                </button>
                               )}
                               {!isBerhalangan && String(dok.ruangan || ruanganAktifGlobal).trim().toUpperCase() === "POLIKLINIK" && (
                                 <div className="flex flex-wrap items-center gap-2">
@@ -2751,9 +2930,7 @@ export default function ViewJadwalPublic() {
                                        suppressHydrationWarning={true}/>
                                       <button
                                         type="submit"
-                                        disabled={savingJamPraktikId === Number(dok.id) || (
-                                          !dok.jam_mulai_aktual && (lateQuotaReached || lateQuotaUnavailable)
-                                        )}
+                                        disabled={savingJamPraktikId === Number(dok.id)}
                                         className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-3 py-1.5 text-[8px] font-black uppercase text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
                                        suppressHydrationWarning={true}>
                                         {savingJamPraktikId === Number(dok.id)
@@ -2897,64 +3074,6 @@ export default function ViewJadwalPublic() {
           })}
         </div>
 
-        {/* BOTTOM SECTION: MONITOR IZIN CUTI */}
-        <div className="mt-12 bg-white rounded-[3.5rem] shadow-xl p-8 border border-slate-100 flex flex-col lg:flex-row gap-8">
-            <div className="flex-1">
-              <div className="flex items-center gap-3 px-4 mb-6">
-                <div className="w-2 h-6 bg-amber-500 rounded-full shadow-lg"></div>
-                <div>
-                  <h3 className="text-sm font-black uppercase text-slate-800 tracking-widest italic leading-none">Monitor Izin & Cuti SDM</h3>
-                  <p className="mt-1 text-[9px] font-bold uppercase tracking-wide text-slate-400">Pengajuan bulan ini dan bulan depan</p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-3 px-4 mb-6">
-                <div className="rounded-3xl bg-emerald-50 border border-emerald-100 px-4 py-3 text-[10px] font-black uppercase text-emerald-700">Disetujui: {data?.sdmCuti?.filter(c => c.status_acc === 'Disetujui').length || 0}</div>
-                <div className="rounded-3xl bg-amber-50 border border-amber-100 px-4 py-3 text-[10px] font-black uppercase text-amber-700">Menunggu: {data?.sdmCuti?.filter(c => c.status_acc === 'Menunggu').length || 0}</div>
-                <div className="rounded-3xl bg-red-50 border border-red-100 px-4 py-3 text-[10px] font-black uppercase text-red-700">Ditolak: {data?.sdmCuti?.filter(c => c.status_acc === 'Ditolak').length || 0}</div>
-              </div>
-
-              <div className="w-full max-w-md bg-slate-50 border border-slate-200 rounded-[2rem] px-4 py-3 flex items-center gap-3 mb-8">
-                <Search size={16} className="text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Cari nama pengajuan cuti..."
-                  className="bg-transparent w-full text-[10px] font-black uppercase outline-none placeholder:text-slate-400"
-                  value={searchCutiTerm}
-                  onChange={(e) => setSearchCutiTerm(e.target.value)}
-                 suppressHydrationWarning={true}/>
-              </div>
-
-              {data?.sdmIzinList?.length > 0 ? (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                  {data?.sdmIzinList?.filter(s => String(s.nama_sdm || '').toLowerCase().includes(searchCutiTerm.toLowerCase()) || String(s.jenis_cuti || '').toLowerCase().includes(searchCutiTerm.toLowerCase())).map((s, i) => (
-                    <div key={`s-${i}`} className={`p-6 rounded-[2rem] border-l-8 flex justify-between items-center shadow-sm border transition-all ${s.status_acc === 'Disetujui' || s.status_acc === 'Tercatat' ? 'bg-white border-emerald-100 border-l-emerald-500' : s.status_acc === 'Ditolak' ? 'bg-red-50 border-red-100 border-l-red-500' : 'bg-amber-50/50 border-amber-100 border-l-amber-500'}`}>
-                      <div className="max-w-[220px]">
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className="bg-slate-900 text-white text-[8px] font-black px-2 py-1 rounded-md italic">{s.jenis_cuti}</span>
-                          <h4 className="text-[11px] font-black text-slate-800 uppercase leading-none truncate italic">{s.nama_sdm}</h4>
-                        </div>
-                        <p className="text-[9px] font-bold text-slate-500 uppercase italic leading-none">{format(parseISO(s.tgl_mulai), 'dd MMM yyyy')} - {format(parseISO(s.tgl_selesai), 'dd MMM yyyy')}</p>
-                        {s.alasan && <p className="mt-2 line-clamp-2 text-[9px] font-medium normal-case text-slate-500">{s.alasan}</p>}
-                      </div>
-                      <div className="text-right">
-                        <span className={`inline-block px-3 py-1 rounded-full text-[9px] font-black uppercase ${s.status_acc === 'Disetujui' || s.status_acc === 'Tercatat' ? 'bg-emerald-100 text-emerald-700' : s.status_acc === 'Ditolak' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{s.status_acc}</span>
-                      </div>
-                    </div>
-                  ))}
-
-                  {data?.sdmIzinList?.filter(s => String(s.nama_sdm || '').toLowerCase().includes(searchCutiTerm.toLowerCase()) || String(s.jenis_cuti || '').toLowerCase().includes(searchCutiTerm.toLowerCase())).length === 0 && (
-                    <div className="col-span-1 lg:col-span-2 text-center text-xs font-black text-slate-400 uppercase italic py-12 border border-dashed border-slate-200 rounded-[2rem]">
-                      Tidak ditemukan pengajuan atau catatan sakit/DL dengan kata kunci tersebut.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-center text-xs font-black text-slate-400 italic py-8 uppercase tracking-widest border-2 border-dashed border-slate-200 rounded-3xl">Tidak ada pengajuan izin/cuti/sakit dalam bulan ini atau bulan depan.</p>
-              )}
-            </div>
-
-        </div>
       </div>
 
       {/* ======================================================

@@ -20,6 +20,45 @@ const jabatanPerSimbolDokter = {
   PP: ["PSIKOLOGI KLINIS"],
   P: ["ADMIN"],
 };
+const hariLibur2026 = new Set(["2026-01-01", "2026-01-16", "2026-02-16", "2026-02-17", "2026-03-18", "2026-03-19", "2026-03-20", "2026-03-21", "2026-03-22", "2026-03-23", "2026-03-24", "2026-04-03", "2026-04-05", "2026-05-01", "2026-05-14", "2026-05-15", "2026-05-27", "2026-05-28", "2026-03-31", "2026-06-01", "2026-06-16", "2026-08-17", "2026-08-25", "2026-12-24", "2026-12-25"]);
+const hariLibur2027 = {
+  "2027-01-01": "Tahun Baru 2027 Masehi",
+  "2027-01-05": "Isra Mikraj Nabi Muhammad S.A.W. 1448 Hijriah",
+  "2027-02-05": "Cuti Bersama Tahun Baru Imlek 2578 Kongzili",
+  "2027-02-06": "Tahun Baru Imlek 2578 Kongzili",
+  "2027-03-08": "Hari Suci Nyepi (Tahun Baru Saka 1949)",
+  "2027-03-09": "Cuti Bersama Idul Fitri 1448 Hijriah",
+  "2027-03-10": "Idul Fitri 1448 Hijriah",
+  "2027-03-11": "Idul Fitri 1448 Hijriah",
+  "2027-03-12": "Cuti Bersama Idul Fitri 1448 Hijriah",
+  "2027-03-15": "Cuti Bersama Idul Fitri 1448 Hijriah",
+  "2027-03-25": "Cuti Bersama Wafat Yesus Kristus",
+  "2027-03-26": "Wafat Yesus Kristus",
+  "2027-03-28": "Kebangkitan Yesus Kristus (Paskah)",
+  "2027-05-01": "Hari Buruh Internasional",
+  "2027-05-06": "Kenaikan Yesus Kristus",
+  "2027-05-17": "Idul Adha 1448 Hijriah",
+  "2027-05-18": "Cuti Bersama Idul Adha 1448 Hijriah",
+  "2027-05-19": "Cuti Bersama Hari Raya Waisak 2571 BE",
+  "2027-05-20": "Hari Raya Waisak 2571 BE",
+  "2027-06-01": "Hari Lahir Pancasila",
+  "2027-06-06": "1 Muharam Tahun Baru Islam 1449 Hijriah",
+  "2027-08-15": "Maulid Nabi Muhammad S.A.W.",
+  "2027-08-17": "Proklamasi Kemerdekaan",
+  "2027-12-24": "Cuti Bersama Kelahiran Yesus Kristus",
+  "2027-12-25": "Kelahiran Yesus Kristus",
+  "2027-12-26": "Isra Mikraj Nabi Muhammad S.A.W. 1449 Hijriah",
+};
+
+function getHoliday2027Name(year, month, day) {
+  return year === 2027
+    ? hariLibur2027[format(new Date(year, month - 1, day), "yyyy-MM-dd")] || ""
+    : "";
+}
+
+function isHoliday2027(year, month, day) {
+  return Boolean(getHoliday2027Name(year, month, day));
+}
 
 function doctorWorksOnDate(doctor, day, month, year) {
   const weekday = namaHariLengkap[getDay(new Date(year, month - 1, day))].toLocaleUpperCase("id-ID");
@@ -109,7 +148,6 @@ export default function BuatJadwal() {
   }), []);
   const namaHariSingkat = ["M", "SN", "SL", "R", "K", "J", "S"];
   const daftarBulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
-  const hariLibur2026 = ["2026-01-01", "2026-01-16", "2026-02-16", "2026-02-17", "2026-03-18", "2026-03-19", "2026-03-20", "2026-03-21", "2026-03-22", "2026-03-23", "2026-03-24", "2026-04-03", "2026-04-05", "2026-05-01", "2026-05-14", "2026-05-15", "2026-05-27", "2026-05-28", "2026-03-31", "2026-06-01", "2026-06-16", "2026-08-17", "2026-08-25", "2026-12-24", "2026-12-25"];
 
   const tanggalPilihan = new Date(tahun, bulan - 1);
   const jumlahHari = getDaysInMonth(tanggalPilihan);
@@ -492,6 +530,7 @@ export default function BuatJadwal() {
 
   const getScheduleSymbol = (personId, day) => {
     const symbol = isiJadwal[`${personId}-${day}`] || "";
+    if (isHoliday2027(tahun, bulan, day) && !statusAbsensi.includes(normalizeScheduleLabel(symbol))) return "";
     return symbol && !isDoctorSymbolUnavailable(symbol, day) ? symbol : "";
   };
 
@@ -499,6 +538,7 @@ export default function BuatJadwal() {
     Object.entries(schedule).filter(([key, symbol]) => {
       if (!symbol || statusAbsensi.includes(normalizeScheduleLabel(symbol))) return true;
       const day = Number(key.slice(key.lastIndexOf("-") + 1));
+      if (Number.isInteger(day) && isHoliday2027(tahun, bulan, day)) return false;
       return !Number.isInteger(day) || !isDoctorSymbolUnavailable(symbol, day);
     }),
   );
@@ -514,12 +554,13 @@ export default function BuatJadwal() {
       if (!person || !Number.isInteger(day)) continue;
       if (approvedStaffLeaveByPersonDay.has(`${normalizeScheduleLabel(person.nama)}|${day}`)) continue;
       if (!symbol || statusAbsensi.includes(normalizeScheduleLabel(symbol))) continue;
+      if (isHoliday2027(tahun, bulan, day)) continue;
       if (doctorContextByDay.get(day)?.unavailableSymbols.has(normalizeScheduleLabel(symbol))) continue;
       const countKey = `${day}|${normalizeScheduleLabel(symbol)}`;
       counts.set(countKey, (counts.get(countKey) || 0) + 1);
     }
     return counts;
-  }, [isiJadwal, daftarSDM, approvedStaffLeaveByPersonDay, doctorContextByDay]);
+  }, [isiJadwal, daftarSDM, approvedStaffLeaveByPersonDay, doctorContextByDay, bulan, tahun]);
 
   const doctorLeaveImpacts = useMemo(() => {
     const staffById = new Map(daftarSDM.map(person => [String(person.id), person]));
@@ -535,7 +576,7 @@ export default function BuatJadwal() {
       const day = Number(key.slice(separator + 1));
       const dayContext = doctorContextByDay.get(day);
       const normalizedSymbol = normalizeScheduleLabel(symbol);
-      if (!Number.isInteger(day) || !dayContext?.unavailableSymbols.has(normalizedSymbol)) return [];
+      if (!Number.isInteger(day) || isHoliday2027(tahun, bulan, day) || !dayContext?.unavailableSymbols.has(normalizedSymbol)) return [];
 
       const person = staffById.get(personId);
       if (!person || approvedStaffLeaveByPersonDay.has(`${normalizeScheduleLabel(person.nama)}|${day}`)) return [];
@@ -569,7 +610,7 @@ export default function BuatJadwal() {
         recommendation: candidates[0] || null,
       }];
     });
-  }, [isiJadwal, daftarSDM, bebanDokter, doctorContextByDay, approvedStaffLeaveByPersonDay, symbolAssistantCountsByDay]);
+  }, [isiJadwal, daftarSDM, bebanDokter, doctorContextByDay, approvedStaffLeaveByPersonDay, symbolAssistantCountsByDay, bulan, tahun]);
 
   const getSimbolHarian = (day, currentVal, jabatan) => {
     const dayContext = doctorContextByDay.get(day);
@@ -660,7 +701,7 @@ export default function BuatJadwal() {
       for (let day = 1; day <= jumlahHari; day++) {
         const weekdayIndex = getDay(new Date(tahun, bulan - 1, day));
         const weekday = namaHariLengkap[weekdayIndex].toLocaleUpperCase("id-ID");
-        const symbols = [...new Set(dataMasterDokter
+        const symbols = isHoliday2027(tahun, bulan, day) ? [] : [...new Set(dataMasterDokter
           .filter(doctor => {
             return doctorWorksOnDate(doctor, day, bulan, tahun)
               && doctor.simbol_praktik
@@ -1000,7 +1041,8 @@ export default function BuatJadwal() {
 
   const cekTanggalMerah = (tgl) => {
     const d = new Date(tahun, bulan - 1, tgl);
-    return getDay(d) === 0 || hariLibur2026.includes(format(d, "yyyy-MM-dd"));
+    const date = format(d, "yyyy-MM-dd");
+    return getDay(d) === 0 || hariLibur2026.has(date) || Boolean(hariLibur2027[date]);
   };
 
   const hitungTotalMasuk = (tgl, profesi, anggota = daftarSDM) => {
@@ -1020,7 +1062,7 @@ export default function BuatJadwal() {
     const noPracticeDays = new Set(scheduleGenerationReport?.noPracticeDays || []);
     daftarSDM.forEach(sdm => {
       for (let tgl = 1; tgl <= jumlahHari; tgl++) {
-        if (noPracticeDays.has(tgl)) continue;
+        if (noPracticeDays.has(tgl) || isHoliday2027(tahun, bulan, tgl)) continue;
         const autoVal = getAutoCutiValue(sdm.nama, tgl);
         const currentVal = autoVal || getScheduleSymbol(sdm.id, tgl);
         if (!currentVal) missingCount++;
@@ -1321,7 +1363,20 @@ export default function BuatJadwal() {
               <button onClick={() => setShowShareModal(false)} className="px-4 py-2 rounded bg-slate-100">Batal</button>
               <button onClick={() => {
                 const base = window.location.origin;
-                const url = `${base}/shared/jadwal?bulan=${bulan}&tahun=${tahun}&ruangan=${header.ruangan}${shareRole ? `&filter=${encodeURIComponent(shareRole)}` : ''}`;
+                const shareGroups = kelompokDenganAnggota.map(group => ({
+                  id: group.id,
+                  nama: group.nama,
+                  keterangan: group.keterangan || "",
+                  anggotaIds: group.anggota.map(person => String(person.id)),
+                }));
+                const params = new URLSearchParams({
+                  bulan: String(bulan),
+                  tahun: String(tahun),
+                  ruangan: header.ruangan,
+                  kelompok: JSON.stringify(shareGroups),
+                });
+                if (shareRole) params.set("filter", shareRole);
+                const url = `${base}/shared/jadwal?${params.toString()}`;
                 navigator.clipboard.writeText(url).then(() => { setShareLinkCopied(true); setTimeout(() => setShareLinkCopied(false), 2000); });
               }} className="px-4 py-2 rounded bg-blue-600 text-white">Salin Link</button>
             </div>
@@ -1734,7 +1789,7 @@ export default function BuatJadwal() {
                       </tr>
                       <tr className="bg-slate-700 text-white">
                         {Array.from({ length: jumlahHari }).map((_, i) => (
-                          <th key={i} className={`border border-black p-1 text-[9px] cell-input ${cekTanggalMerah(i+1) ? 'text-red-300 bg-red-word' : ''}`}>
+                          <th key={i} title={getHoliday2027Name(tahun, bulan, i + 1)} className={`border border-black p-1 text-[9px] cell-input ${cekTanggalMerah(i+1) ? 'text-red-300 bg-red-word' : ''}`}>
                             {i+1}<br/>{namaHariSingkat[(hariPertama + i) % 7]}
                           </th>
                         ))}
@@ -1781,6 +1836,7 @@ export default function BuatJadwal() {
                               const tgl = i + 1;
                               const autoVal = getAutoCutiValue(sdm.nama, tgl);
                               const currentVal = autoVal || getScheduleSymbol(sdm.id, tgl) || "";
+                              const isHoliday = isHoliday2027(tahun, bulan, tgl);
                               if (currentVal) rekap[currentVal] = (rekap[currentVal] || 0) + 1;
 
                               const targetDateObj = new Date(tahun, bulan - 1, tgl);
@@ -1804,9 +1860,11 @@ export default function BuatJadwal() {
                                     <div className="relative inline-block group">
                                       <select
                                         value={currentVal}
-                                        title={currentVal
-                                          ? `${currentVal}: dipakai ${getSymbolAssistantCount(currentVal, tgl)} SDM pada tanggal ${tgl}`
-                                          : "Pilih simbol dokter"}
+                                        title={getHoliday2027Name(tahun, bulan, tgl)
+                                          ? `${getHoliday2027Name(tahun, bulan, tgl)}. Penugasan simbol dokter tidak tersedia.`
+                                          : currentVal
+                                            ? `${currentVal}: dipakai ${getSymbolAssistantCount(currentVal, tgl)} SDM pada tanggal ${tgl}`
+                                            : "Pilih simbol dokter"}
                                         disabled={!!autoVal}
                                         onChange={e => {
                                           const key = `${sdm.id}-${tgl}`;
@@ -1825,7 +1883,7 @@ export default function BuatJadwal() {
                                         <optgroup label="ABSENSI">
                                           {statusAbsensi.map(s => <option key={s} value={s}>{s}</option>)}
                                         </optgroup>
-                                        <optgroup label="DOKTER (CERDAS)">
+                                        {!isHoliday && <optgroup label="DOKTER (CERDAS)">
                                           {getSimbolHarian(tgl, currentVal, sdm.jabatan).map(s => {
                                             const assistantCount = getSymbolAssistantCount(s, tgl);
                                             const doctorsOnLeave = getDoctorsOnLeaveForSymbol(s, tgl);
@@ -1859,7 +1917,7 @@ export default function BuatJadwal() {
                                           })}
                                           <option value="M">M</option>
                                           <option value="T">T</option>
-                                        </optgroup>
+                                        </optgroup>}
                                       </select>
                                     </div>
                                   </div>

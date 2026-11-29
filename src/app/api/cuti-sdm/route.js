@@ -6,14 +6,17 @@ import { cookies } from "next/headers";
 // Sangat penting agar monitor izin di View langsung terupdate saat staf klik simpan
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request) {
   try {
     // 1. Ambil Informasi Ruangan dari Sesi Login (Keamanan RLS)
     const cookieStore = await cookies();
     const session = cookieStore.get("session_dak_pro");
+    const { searchParams } = new URL(request.url);
+    const isPublicScheduleView = searchParams.get("isPublic") === "true";
 
     // PERBAIKAN: Jangan memblokir akses secara fatal jika sesi terputus
     let userRuangan = "POLIKLINIK";
+    const paramRuangan = searchParams.get("ruangan");
     if (session) {
       try {
         const userData = JSON.parse(session.value);
@@ -21,6 +24,33 @@ export async function GET() {
       } catch (e) {
         console.warn("Format cookie lama terdeteksi, menggunakan default POLIKLINIK");
       }
+    } else if (isPublicScheduleView && paramRuangan) {
+      userRuangan = paramRuangan.trim().toUpperCase();
+    }
+
+    if (isPublicScheduleView) {
+      const bulan = Number(searchParams.get("bulan"));
+      const tahun = Number(searchParams.get("tahun"));
+      if (!Number.isInteger(bulan) || bulan < 1 || bulan > 12 || !Number.isInteger(tahun) || tahun < 1) {
+        return NextResponse.json({ error: "Periode jadwal tidak valid." }, { status: 400 });
+      }
+
+      const tanggalMulaiBulan = `${String(tahun).padStart(4, "0")}-${String(bulan).padStart(2, "0")}-01`;
+      const tanggalAkhirBulan = `${String(tahun).padStart(4, "0")}-${String(bulan).padStart(2, "0")}-${String(new Date(tahun, bulan, 0).getDate()).padStart(2, "0")}`;
+      const res = await turso.execute({
+        sql: `SELECT TRIM(c.nama_sdm) AS nama_sdm,
+                     UPPER(TRIM(c.jenis_cuti)) AS jenis_cuti,
+                     TRIM(c.tgl_mulai) AS tgl_mulai,
+                     TRIM(c.tgl_selesai) AS tgl_selesai
+              FROM cuti_sdm c
+              WHERE (c.ruangan IS NULL OR TRIM(c.ruangan) = '' OR UPPER(TRIM(c.ruangan)) = UPPER(TRIM(?)))
+                AND UPPER(TRIM(COALESCE(c.status_acc, ''))) = 'DISETUJUI'
+                AND TRIM(c.tgl_mulai) <= ?
+                AND TRIM(c.tgl_selesai) >= ?
+              ORDER BY c.tgl_mulai ASC`,
+        args: [userRuangan, tanggalAkhirBulan, tanggalMulaiBulan],
+      });
+      return NextResponse.json(res.rows || []);
     }
 
     /**

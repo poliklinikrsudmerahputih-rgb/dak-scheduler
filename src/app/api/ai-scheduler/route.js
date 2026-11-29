@@ -397,14 +397,21 @@ export async function POST(request) {
 
   const payload = {
     periode: cleanString(body?.periode, 40) || "periode terpilih",
-    people: safePeople.map(({ sdmId, name, ...person }) => person),
+    people: safePeople.map(({ code, role, leaveDays, experience }) => ({
+      code,
+      role,
+      leaveDays,
+      experience: experience.map((item) => [item.symbol, item.shifts]),
+    })),
     weekdays: [...allowedByWeekday].map(([weekday, symbols]) => ({
       weekday,
-      symbols,
-      days: normalizedWeekdaysInput.find((day) => day.weekday === weekday)?.days || [],
-      calendar: normalizedWeekdaysInput.find((day) => day.weekday === weekday)?.calendar || [],
+      calendar: (normalizedWeekdaysInput.find((day) => day.weekday === weekday)?.calendar || [])
+        .map((entry) => [entry.day, entry.symbols]),
     })),
-    previousPatterns,
+    previousPatterns: previousPatterns.map((pattern) => ({
+      weekday: pattern.weekday,
+      assignments: pattern.assignments.map(({ person, symbol }) => [person, symbol]),
+    })),
   };
   if (additionalInstructions) {
     let anonymizedInstructions = additionalInstructions;
@@ -446,15 +453,15 @@ Kembalikan hanya satu objek JSON valid dengan format paling tepat:
 
 ATURAN WAJIB:
 - Gunakan HANYA person code, weekday, dan simbol yang ada di data input.
-- Gunakan riwayat simbol per SDM sebagai bukti pengalaman penugasan; utamakan kecocokan simbol, tetapi jumlah riwayat bukan sertifikasi kompetensi.
+- people.experience berisi pasangan [simbol, jumlah riwayat]; gunakan sebagai bukti pengalaman dan utamakan kecocokan simbol, tetapi jumlah bukan sertifikasi kompetensi.
 - Buat pola yang adil dan tidak monoton; rotasikan SDM lintas simbol hanya jika riwayat menunjukkan ia pernah menangani simbol tersebut.
-- Perhatikan leaveDays berisi tanggal cuti yang sudah disetujui; jangan menjadwalkan SDM pada tanggal tersebut. Jadwal akhir tetap akan menjaga kode cuti.
-- leaveDetails berisi tanggal dan kode cuti SDM yang harus tetap terlihat pada pratinjau; jangan menggantinya dengan simbol dokter.
+- leaveDays berisi tanggal cuti yang sudah disetujui; jangan menjadwalkan SDM pada tanggal tersebut. Jadwal akhir tetap akan menjaga kode cuti.
 - Jangan menugaskan simbol M1, M2, Midel 1, atau Midel 2 kepada SDM yang mendapat salah satu simbol midel tersebut pada hari sebelumnya.
 - Sebarkan jumlah penugasan M1/M2/Midel secara seimbang antar-SDM sepanjang bulan; jangan memusatkan penugasan pada orang yang sama.
 - Hanya isi hari yang memang memiliki simbol praktik aktif.
-- Untuk setiap tanggal, gunakan hanya simbol dalam calendar tanggal tersebut; calendar sudah disesuaikan dengan hari aktual bulan target dan jadwal praktik master dokter. Jangan memindahkan pola berdasarkan nomor tanggal bulan sebelumnya.
-- Sertakan semua pasangan person dan simbol pada previousPatterns; jangan menghilangkan SDM yang ada di pola sumber.
+- weekdays.calendar berisi pasangan [tanggal, [simbol aktif]]; gunakan hanya simbol yang tercantum untuk tanggal tersebut.
+- previousPatterns.assignments berisi pasangan [person code, simbol]; sertakan seluruh pasangan tersebut dalam hasil, tanpa menghilangkan SDM dari pola sumber.
+- Kalender sudah disesuaikan dengan hari aktual bulan target dan jadwal praktik master dokter. Jangan memindahkan pola berdasarkan nomor tanggal bulan sebelumnya.
 - Satu orang maksimal satu simbol per hari.
 - Jadikan pola bulan sebelumnya sebagai dasar; variasikan SDM lintas tanggal hanya pada simbol yang tercatat di riwayat kompetensinya.
 - Jika simbol lama tidak tersedia, pindahkan orang ke simbol aktif yang masih cocok agar distribusi tetap merata.
@@ -479,6 +486,7 @@ ATURAN WAJIB:
         peopleCount: payload.people.length,
         weekdayCount: payload.weekdays.length,
         previousPatternsCount: payload.previousPatterns.length,
+        payloadCharacters: JSON.stringify(payload).length,
       } });
 
       response = await fetch("https://api.groq.com/openai/v1/chat/completions", {

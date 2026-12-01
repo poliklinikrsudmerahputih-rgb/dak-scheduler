@@ -9,6 +9,7 @@ import { format, parseISO } from "date-fns";
 import { id } from "date-fns/locale";
 import { daftarKlinikSop } from "@/lib/sop-constants";
 import { createAsistenPenggantiWhatsAppUrl } from "@/lib/asisten-pengganti-whatsapp";
+import SerahTerimaPasienModal from "@/components/SerahTerimaPasienModal";
 import {
   applyImutSampleLimits,
   getMonthlyImutSampleCount,
@@ -200,9 +201,34 @@ const LiveClock = () => {
   );
 };
 
+const getPracticeReminderStatus = (doctor, selectedDate, clockNow) => {
+  if (doctor.jam_mulai_aktual) return "recorded";
+
+  const today = getTanggalJakarta(clockNow || new Date());
+  const currentTime = clockNow ? getJamJakarta(clockNow) : "";
+  const currentMinutes = currentTime
+    ? Number(currentTime.slice(0, 2)) * 60 + Number(currentTime.slice(3, 5))
+    : null;
+  const scheduledMinutes = getScheduledStartMinutes(doctor.jam_praktik);
+
+  if (selectedDate < today) return "past_missing";
+  if (scheduledMinutes === null) return "schedule_unset";
+  if (selectedDate === today && currentMinutes !== null && currentMinutes >= scheduledMinutes) {
+    return currentMinutes - scheduledMinutes > 15 ? "overdue" : "due";
+  }
+  return "upcoming";
+};
+
+const getEligiblePracticeDoctors = (doctors) => doctors.filter(doctor =>
+  !doctor.isCuti
+  && !doctor.is_berhalangan
+  && String(doctor.ruangan || "POLIKLINIK").trim().toUpperCase() === "POLIKLINIK"
+);
+
 const BannerPengingat = ({ doctors, selectedDate }) => {
   const [expanded, setExpanded] = useState(false);
   const [clockNow, setClockNow] = useState(null);
+  const [statusFilter, setStatusFilter] = useState("all");
 
   useEffect(() => {
     const updateClock = () => setClockNow(new Date());
@@ -211,34 +237,14 @@ const BannerPengingat = ({ doctors, selectedDate }) => {
     return () => clearInterval(timer);
   }, []);
 
-  const eligibleDoctors = doctors.filter(doctor =>
-    !doctor.isCuti
-    && !doctor.is_berhalangan
-    && String(doctor.ruangan || "POLIKLINIK").trim().toUpperCase() === "POLIKLINIK"
-  );
+  const eligibleDoctors = getEligiblePracticeDoctors(doctors);
   if (eligibleDoctors.length === 0) return null;
 
-  const today = getTanggalJakarta();
-  const currentTime = clockNow ? getJamJakarta(clockNow) : "";
-  const currentMinutes = currentTime
-    ? Number(currentTime.slice(0, 2)) * 60 + Number(currentTime.slice(3, 5))
-    : null;
   const statusOrder = { overdue: 0, due: 1, past_missing: 2, schedule_unset: 3, upcoming: 4, recorded: 5 };
-  const reminders = eligibleDoctors.map(doctor => {
-    const scheduledMinutes = getScheduledStartMinutes(doctor.jam_praktik);
-    let status = "upcoming";
-    if (doctor.jam_mulai_aktual) {
-      status = "recorded";
-    } else if (selectedDate < today) {
-      status = "past_missing";
-    } else if (scheduledMinutes === null) {
-      status = "schedule_unset";
-    } else if (selectedDate === today && currentMinutes !== null && currentMinutes >= scheduledMinutes) {
-      status = currentMinutes - scheduledMinutes > 15 ? "overdue" : "due";
-    }
-
-    return { doctor, status };
-  }).sort((a, b) => statusOrder[a.status] - statusOrder[b.status]);
+  const reminders = eligibleDoctors.map(doctor => ({
+    doctor,
+    status: getPracticeReminderStatus(doctor, selectedDate, clockNow)
+  })).sort((a, b) => statusOrder[a.status] - statusOrder[b.status]);
 
   const countStatus = status => reminders.filter(item => item.status === status).length;
   const recordedCount = countStatus("recorded");
@@ -248,6 +254,19 @@ const BannerPengingat = ({ doctors, selectedDate }) => {
   const upcomingCount = countStatus("upcoming");
   const scheduleUnsetCount = countStatus("schedule_unset");
   const needsAttentionCount = dueCount + overdueCount + pastMissingCount;
+  const filterOptions = [
+    { id: "all", label: "Semua", count: reminders.length, className: "bg-slate-100 text-slate-700" },
+    { id: "recorded", label: "Tercatat", count: recordedCount, className: "bg-emerald-100 text-emerald-800" },
+    { id: "overdue", label: "Terlambat", count: overdueCount, className: "bg-red-100 text-red-800" },
+    { id: "needs_attention", label: "Perlu dicatat", count: dueCount + pastMissingCount, className: "bg-amber-100 text-amber-900" },
+    { id: "upcoming", label: "Belum waktunya", count: upcomingCount, className: "bg-slate-100 text-slate-700" },
+    { id: "schedule_unset", label: "Jam belum diatur", count: scheduleUnsetCount, className: "bg-violet-100 text-violet-800" }
+  ];
+  const filteredReminders = reminders.filter(({ status }) =>
+    statusFilter === "all"
+    || (statusFilter === "needs_attention" && ["due", "past_missing"].includes(status))
+    || status === statusFilter
+  );
   const summaryClass = overdueCount
     ? "border-red-200 bg-red-50"
     : needsAttentionCount || scheduleUnsetCount
@@ -304,16 +323,30 @@ const BannerPengingat = ({ doctors, selectedDate }) => {
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 text-[9px] font-black uppercase">
-        <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-emerald-800">Tercatat {recordedCount}</span>
-        {overdueCount > 0 && <span className="rounded-full bg-red-100 px-2.5 py-1 text-red-800">Terlambat {overdueCount}</span>}
-        {dueCount + pastMissingCount > 0 && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-900">Perlu dicatat {dueCount + pastMissingCount}</span>}
-        {upcomingCount > 0 && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">Belum waktunya {upcomingCount}</span>}
-        {scheduleUnsetCount > 0 && <span className="rounded-full bg-violet-100 px-2.5 py-1 text-violet-800">Jam belum diatur {scheduleUnsetCount}</span>}
+        {filterOptions.map(option => {
+          const isSelected = statusFilter === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={() => {
+                setStatusFilter(option.id);
+                setExpanded(true);
+              }}
+              className={`rounded-full border px-2.5 py-1 transition ${
+                isSelected ? "border-slate-500 ring-2 ring-slate-300" : "border-transparent"
+              } ${option.className}`}
+            >
+              {option.label} {option.count}
+            </button>
+          );
+        })}
       </div>
 
       {expanded && (
         <ul id="practice-reminder-details" className="mt-3 grid gap-2 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-3">
-          {reminders.map(({ doctor, status }) => (
+          {filteredReminders.length > 0 ? filteredReminders.map(({ doctor, status }) => (
             <li key={`${doctor.id || doctor.nama_dokter}-${doctor.klinik}`} className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
               <div className="min-w-0">
                 <p className="truncate text-[10px] font-black text-slate-800">{doctor.nama_dokter}</p>
@@ -323,12 +356,77 @@ const BannerPengingat = ({ doctors, selectedDate }) => {
                 {statusLabels[status]({ doctor })}
               </span>
             </li>
-          ))}
+          )) : (
+            <li className="rounded-xl border border-dashed border-slate-200 bg-white p-3 text-center text-[10px] font-semibold text-slate-500 sm:col-span-2 lg:col-span-3">
+              Tidak ada praktik dengan status ini.
+            </li>
+          )}
         </ul>
       )}
     </section>
   );
 };
+
+const dogMessages = [
+  { type: "Sapaan", text: "Halo! Semoga harimu berjalan lancar." },
+  { type: "Semangat", text: "Langkah kecil hari ini tetap membawa kemajuan. Tetap semangat!" },
+  { type: "Petuah", text: "Bekerja dengan teliti, beristirahat dengan cukup." },
+  { type: "Pantun", text: "Pagi hari memetik melati,\nHarumnya sampai ke tepi taman.\nTetap semangat sepenuh hati,\nJangan lupa jaga kesehatan." },
+  { type: "Pengingat", text: "Jangan lupa minum air putih dan tersenyum." }
+];
+
+const DogCompanion = () => {
+  return (
+    <div
+      aria-hidden="true"
+      className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full border border-emerald-200 bg-white shadow-lg"
+    >
+      <Lottie
+        src={dogAnimationData}
+        renderer="svg"
+        rendererSettings={{ preserveAspectRatio: "xMidYMid meet" }}
+        speed={1}
+        autoplay
+        loop
+        aria-hidden="true"
+        className="block h-full w-full"
+        style={{ width: "100%", height: "100%" }}
+      />
+    </div>
+  );
+};
+
+const DogGreetingBubble = () => {
+  const [messageIndex, setMessageIndex] = useState(0);
+
+  useEffect(() => {
+    const messageTimer = setInterval(() => {
+      setMessageIndex(index => (index + 1) % dogMessages.length);
+    }, 10000);
+    return () => clearInterval(messageTimer);
+  }, []);
+
+  const message = dogMessages[messageIndex];
+
+  return (
+    <aside
+      role="status"
+      aria-live="polite"
+      className="relative w-[min(15rem,calc(100vw-6rem))] rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-slate-800 shadow-lg"
+    >
+      <div aria-hidden="true" className="absolute bottom-4 -left-1 h-3 w-3 rotate-45 border-b border-l border-emerald-200 bg-emerald-50" />
+      <p className="text-[9px] font-black uppercase tracking-wide text-emerald-800">{message.type}</p>
+      <p className="mt-1 whitespace-pre-line text-[10px] font-semibold leading-relaxed text-slate-700">{message.text}</p>
+    </aside>
+  );
+};
+
+const FloatingDogCompanion = () => (
+  <div className="pointer-events-none fixed bottom-36 left-4 z-[10010] flex items-end gap-2 sm:bottom-6 sm:left-6">
+    <DogCompanion />
+    <DogGreetingBubble />
+  </div>
+);
 
 function ModalImutPasien({
   modal,
@@ -1283,6 +1381,7 @@ export default function ViewJadwalPublic() {
   const [isModalImutOpen, setIsModalImutOpen] = useState(false);
   const [isModalSopOpen, setIsModalSopOpen] = useState(false);
   const [isModalSarprasOpen, setIsModalSarprasOpen] = useState(false);
+  const [isSerahTerimaOpen, setIsSerahTerimaOpen] = useState(false);
   const [isQuickServicesOpen, setIsQuickServicesOpen] = useState(false);
   const [activeWidgetTab, setActiveWidgetTab] = useState("meeting");
   const [activeSopTab, setActiveSopTab] = useState("list");
@@ -1359,6 +1458,7 @@ export default function ViewJadwalPublic() {
   
   const [searchTerm, setSearchTerm] = useState("");
   const [searchCutiTerm, setSearchCutiTerm] = useState("");
+  const [filterCutiStatus, setFilterCutiStatus] = useState("Semua");
   const [searchMissingTerm, setSearchMissingTerm] = useState("");
   const [showSwap, setShowSwap] = useState(false);
   const [showCutiModal, setShowCutiModal] = useState(false);
@@ -1775,10 +1875,18 @@ export default function ViewJadwalPublic() {
   const sdmCutiRows = Array.isArray(data?.sdmCuti) ? data.sdmCuti : [];
   const sdmIzinRows = Array.isArray(data?.sdmIzinList) ? data.sdmIzinList : [];
   const filteredSdmIzinRows = sdmIzinRows.filter(s =>
-    String(s.nama_sdm || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
-    || String(s.jenis_cuti || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
+    (filterCutiStatus === "Semua" || String(s.status_acc || "Menunggu").trim().toLowerCase() === filterCutiStatus.toLowerCase())
+    && (
+      String(s.nama_sdm || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
+      || String(s.jenis_cuti || "").toLowerCase().includes(searchCutiTerm.toLowerCase())
+    )
   );
-  const pendingCutiCount = sdmCutiRows.filter(c => c.status_acc === "Menunggu").length;
+  const getCutiStatusCount = (status) => sdmCutiRows.filter(
+    c => String(c.status_acc || "Menunggu").trim().toLowerCase() === status.toLowerCase()
+  ).length;
+  const approvedCutiCount = getCutiStatusCount("Disetujui");
+  const pendingCutiCount = getCutiStatusCount("Menunggu");
+  const rejectedCutiCount = getCutiStatusCount("Ditolak");
   const catWidgetNotificationCount = metmorEntries.length + pendingCutiCount + approvedSwapRows.length;
 
   return (
@@ -1844,6 +1952,7 @@ export default function ViewJadwalPublic() {
           }}
         />
       )}
+      {isSerahTerimaOpen && <SerahTerimaPasienModal onClose={() => setIsSerahTerimaOpen(false)} />}
       {modalRiwayatOpen && <ModalRiwayatImut modal={modalRiwayatOpen} onClose={() => setModalRiwayatOpen(null)} />}
       {imutSaveNotice && (
         <div
@@ -2333,27 +2442,12 @@ export default function ViewJadwalPublic() {
                   <LiveClock />
                 </div>
               </div>
-              <div
-                aria-hidden="true"
-                className="grid shrink-0 place-items-center overflow-hidden rounded-full border border-emerald-200/20 bg-white/[0.06] shadow-inner"
-                style={{ width: "clamp(4.5rem, 8vw, 7rem)", height: "clamp(4.5rem, 8vw, 7rem)" }}
-              >
-                <Lottie
-                  src={dogAnimationData}
-                  renderer="svg"
-                  rendererSettings={{ preserveAspectRatio: "xMidYMid meet" }}
-                  speed={1}
-                  autoplay
-                  loop
-                  aria-hidden="true"
-                  className="block h-full w-full"
-                  style={{ width: "100%", height: "100%" }}
-                />
-              </div>
             </div>
           </div>
         </div>
       </header>
+
+      <FloatingDogCompanion />
 
       <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-[10020] flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
         {isQuickServicesOpen && (
@@ -2441,9 +2535,34 @@ export default function ViewJadwalPublic() {
                     </div>
                   </div>
                   <div className="mb-3 grid grid-cols-3 gap-1.5">
-                    <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-2 py-2 text-center text-[9px] font-black text-emerald-700">Disetujui<br />{sdmCutiRows.filter(c => c.status_acc === "Disetujui").length}</div>
-                    <div className="rounded-xl border border-amber-100 bg-amber-50 px-2 py-2 text-center text-[9px] font-black text-amber-700">Menunggu<br />{pendingCutiCount}</div>
-                    <div className="rounded-xl border border-red-100 bg-red-50 px-2 py-2 text-center text-[9px] font-black text-red-700">Ditolak<br />{sdmCutiRows.filter(c => c.status_acc === "Ditolak").length}</div>
+                    {[
+                      { status: "Disetujui", count: approvedCutiCount, color: "emerald" },
+                      { status: "Menunggu", count: pendingCutiCount, color: "amber" },
+                      { status: "Ditolak", count: rejectedCutiCount, color: "red" }
+                    ].map(({ status, count, color }) => {
+                      const isSelected = filterCutiStatus === status;
+                      const colorClasses = {
+                        emerald: isSelected ? "border-emerald-400 bg-emerald-100 ring-2 ring-emerald-200" : "border-emerald-100 bg-emerald-50 hover:bg-emerald-100",
+                        amber: isSelected ? "border-amber-400 bg-amber-100 ring-2 ring-amber-200" : "border-amber-100 bg-amber-50 hover:bg-amber-100",
+                        red: isSelected ? "border-red-400 bg-red-100 ring-2 ring-red-200" : "border-red-100 bg-red-50 hover:bg-red-100"
+                      };
+                      const textClass = {
+                        emerald: "text-emerald-700",
+                        amber: "text-amber-700",
+                        red: "text-red-700"
+                      };
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setFilterCutiStatus(current => current === status ? "Semua" : status)}
+                          className={`cursor-pointer rounded-xl border px-2 py-2 text-center text-[9px] font-black transition-colors ${colorClasses[color]} ${textClass[color]}`}
+                        >
+                          {status}<br />{count}
+                        </button>
+                      );
+                    })}
                   </div>
                   <label className="mb-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                     <Search size={15} className="shrink-0 text-slate-400" />
@@ -2483,7 +2602,11 @@ export default function ViewJadwalPublic() {
                     </div>
                   ) : (
                     <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                      {sdmIzinRows.length > 0 ? "Tidak ditemukan pengajuan dengan kata kunci tersebut." : "Tidak ada pengajuan izin/cuti/sakit dalam bulan ini atau bulan depan."}
+                      {sdmIzinRows.length === 0
+                        ? "Tidak ada pengajuan izin/cuti/sakit dalam bulan ini atau bulan depan."
+                        : filterCutiStatus !== "Semua"
+                          ? `Tidak ada pengajuan berstatus ${filterCutiStatus.toLowerCase()} yang cocok dengan pencarian.`
+                          : "Tidak ditemukan pengajuan dengan kata kunci tersebut."}
                     </p>
                   )}
                 </section>
@@ -2562,6 +2685,19 @@ export default function ViewJadwalPublic() {
                   >
                     <Package size={19} className="text-emerald-700" />
                     <span className="text-xs font-bold text-slate-800">Sarpras Rawat Jalan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuickServicesOpen(false);
+                      setIsSerahTerimaOpen(true);
+                    }}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    aria-haspopup="dialog"
+                    aria-expanded={isSerahTerimaOpen}
+                  >
+                    <FileText size={19} className="text-emerald-700" />
+                    <span className="text-xs font-bold text-slate-800">Serah Terima Pasien</span>
                   </button>
                   <button
                     type="button"

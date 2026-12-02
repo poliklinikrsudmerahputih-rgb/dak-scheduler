@@ -1382,6 +1382,11 @@ export default function ViewJadwalPublic() {
   const [isModalSopOpen, setIsModalSopOpen] = useState(false);
   const [isModalSarprasOpen, setIsModalSarprasOpen] = useState(false);
   const [isSerahTerimaOpen, setIsSerahTerimaOpen] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("openSerahTerima") === "1") {
+      setIsSerahTerimaOpen(true);
+    }
+  }, []);
   const [isQuickServicesOpen, setIsQuickServicesOpen] = useState(false);
   const [activeWidgetTab, setActiveWidgetTab] = useState("meeting");
   const [activeSopTab, setActiveSopTab] = useState("list");
@@ -2690,11 +2695,9 @@ export default function ViewJadwalPublic() {
                     type="button"
                     onClick={() => {
                       setIsQuickServicesOpen(false);
-                      setIsSerahTerimaOpen(true);
+                      window.location.assign("/serah-terima-pasien");
                     }}
                     className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    aria-haspopup="dialog"
-                    aria-expanded={isSerahTerimaOpen}
                   >
                     <FileText size={19} className="text-emerald-700" />
                     <span className="text-xs font-bold text-slate-800">Serah Terima Pasien</span>

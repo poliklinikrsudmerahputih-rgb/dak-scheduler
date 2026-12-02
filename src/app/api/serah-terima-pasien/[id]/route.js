@@ -23,7 +23,7 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: "Format data tidak valid." }, { status: 400 });
     }
 
-    const validated = validateSerahTerimaForm(body);
+    const validated = validateSerahTerimaForm(body, { requireDigitalSignatures: false });
     if (validated.error) {
       return NextResponse.json({ error: validated.error }, { status: 400 });
     }

@@ -10,6 +10,8 @@ const textLimits = {
   unit_tujuan: 160,
   dokter_pengirim: 200,
   petugas_tujuan: 200,
+  nama_perawat: 160,
+  nama_perawat_penerima: 160,
   tanggal: 10,
   diagnosis: 2000,
   keluhan: 2000,
@@ -43,6 +45,22 @@ const booleanFields = [
   "alat_spalk",
   "alat_ngt",
 ];
+const maxSignatureDataUrlLength = 200_000;
+const signatureDataUrlPattern = /^data:image\/png;base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+const digitalSignatureRoles = [
+  {
+    nameField: "nama_perawat",
+    signatureField: "ttd_perawat",
+    confirmationField: "konfirmasi_perawat",
+    roleName: "perawat yang menyerahkan",
+  },
+  {
+    nameField: "nama_perawat_penerima",
+    signatureField: "ttd_perawat_penerima",
+    confirmationField: "konfirmasi_perawat_penerima",
+    roleName: "perawat yang menerima",
+  },
+];
 
 const isValidDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -64,7 +82,7 @@ export async function getSerahTerimaSession() {
   };
 }
 
-export function validateSerahTerimaForm(input) {
+export function validateSerahTerimaForm(input, { requireDigitalSignatures = true } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "Data formulir tidak valid." };
   }
@@ -83,6 +101,30 @@ export function validateSerahTerimaForm(input) {
 
   for (const field of booleanFields) {
     form[field] = input[field] === true;
+  }
+
+  for (const { nameField, signatureField, confirmationField, roleName } of digitalSignatureRoles) {
+    if (input[confirmationField] !== undefined && typeof input[confirmationField] !== "boolean") {
+      return { error: `Konfirmasi tanda tangan ${roleName} harus berupa pilihan ya atau tidak.` };
+    }
+    form[confirmationField] = input[confirmationField] === true;
+
+    if (input[signatureField] !== undefined && typeof input[signatureField] !== "string") {
+      return { error: `Tanda tangan ${roleName} harus berupa gambar PNG.` };
+    }
+    form[signatureField] = String(input[signatureField] || "");
+    if (
+      form[signatureField] &&
+      (form[signatureField].length > maxSignatureDataUrlLength || !signatureDataUrlPattern.test(form[signatureField]))
+    ) {
+      return { error: `Format tanda tangan ${roleName} tidak valid atau ukurannya terlalu besar.` };
+    }
+    if (
+      (requireDigitalSignatures && (!form[nameField] || !form[signatureField] || !form[confirmationField])) ||
+      (form[signatureField] && (!form[nameField] || !form[confirmationField]))
+    ) {
+      return { error: `Nama, tanda tangan digital, dan persetujuan ${roleName} wajib diisi.` };
+    }
   }
 
   const gender = String(input.jenis_kelamin || "").trim().toUpperCase();

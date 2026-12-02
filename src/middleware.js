@@ -20,6 +20,7 @@ export default function middleware(request) {
     pathname === "/lampu.json" ||
     pathname === "/tiang-lampu.png" ||
     pathname === "/view-jadwal" ||
+    pathname === "/serah-terima-pasien" ||
     pathname === "/laporan-eksekutif" ||
     pathname === "/laporan-rawat-jalan" ||
     pathname.startsWith("/shared");

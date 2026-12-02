@@ -139,18 +139,42 @@ export async function downloadSerahTerimaPasienWord(form) {
   });
 
   const blankNoteLines = Array.from({ length: 14 }, () => paragraph(" ", { line: 250 }));
-  const signatureCell = (label) => cell([
-    paragraph(label, { alignment: AlignmentType.CENTER }),
-    ...Array.from({ length: 4 }, () => paragraph(" ", { line: 220 })),
-    paragraph(" ", {
-      border: { bottom: { style: BorderStyle.DOTTED, size: 5, color: "333333" } },
-      line: 220,
-    }),
-    paragraph("(tanda tangan dan nama terang)", { alignment: AlignmentType.CENTER, size: 14 }),
-  ], columnWidths[0], { verticalAlign: VerticalAlign.TOP, margins: { top: 80, bottom: 50, left: 150, right: 150 } });
+  const getSignatureBytes = value => {
+    const data = /^data:image\/png;base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4}))$/.exec(value || "")?.[1];
+    return data && data.length <= 200_000
+      ? Uint8Array.from(atob(data), character => character.charCodeAt(0))
+      : null;
+  };
+  const signatureCell = (label, signatureBytes, name) => {
+    const children = [paragraph(label, { alignment: AlignmentType.CENTER })];
+    if (signatureBytes) {
+      children.push(
+        paragraph([
+          new ImageRun({ data: signatureBytes, transformation: { width: 180, height: 45 } }),
+        ], { alignment: AlignmentType.CENTER, line: 280 }),
+        paragraph(name || "", { alignment: AlignmentType.CENTER, bold: true, size: 14 }),
+        paragraph("Tanda tangan digital · persetujuan dikonfirmasi", { alignment: AlignmentType.CENTER, size: 11 }),
+      );
+    } else {
+      children.push(
+        ...Array.from({ length: 4 }, () => paragraph(" ", { line: 220 })),
+        paragraph(" ", {
+          border: { bottom: { style: BorderStyle.DOTTED, size: 5, color: "333333" } },
+          line: 220,
+        }),
+        paragraph("(tanda tangan dan nama terang)", { alignment: AlignmentType.CENTER, size: 14 }),
+      );
+    }
+    return cell(children, columnWidths[0], {
+      verticalAlign: VerticalAlign.TOP,
+      margins: { top: 80, bottom: 50, left: 150, right: 150 },
+    });
+  };
 
   const totalGcs = getGcsScore(form);
   const consciousness = getGcsConsciousness(form);
+  const senderSignature = getSignatureBytes(form.ttd_perawat);
+  const receiverSignature = getSignatureBytes(form.ttd_perawat_penerima);
 
   const formRows = [
     row([cell(headerTable, contentWidth, { columnSpan: 2, margins: { top: 40, bottom: 40, left: 40, right: 40 } })]),
@@ -192,8 +216,8 @@ export async function downloadSerahTerimaPasienWord(form) {
       margins: { top: 90, bottom: 90, left: 120, right: 120 },
     })], { height: 4300 }),
     row([
-      signatureCell("Yang Menyerahkan Pasien"),
-      signatureCell("Yang menerima pasien"),
+      signatureCell("Yang Menyerahkan Pasien", senderSignature, form.nama_perawat),
+      signatureCell("Yang menerima pasien", receiverSignature, form.nama_perawat_penerima),
     ], { height: 1500 }),
   ];
 

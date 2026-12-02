@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
 import Image from "next/image";
+import Link from "next/link";
 import { consciousnessOptions, getGcsConsciousness, getGcsScore } from "@/lib/gcs.mjs";
 import {
   AlertCircle,
@@ -35,6 +36,12 @@ const createEmptyForm = () => ({
   tanggal: todayLocal(),
   dokter_pengirim: "",
   petugas_tujuan: "",
+  nama_perawat: "",
+  ttd_perawat: "",
+  konfirmasi_perawat: false,
+  nama_perawat_penerima: "",
+  ttd_perawat_penerima: "",
+  konfirmasi_perawat_penerima: false,
   diagnosis: "",
   keluhan: "",
   kesadaran: "",
@@ -91,11 +98,162 @@ function PrintCheckItem({ checked: isChecked, label, detail }) {
   );
 }
 
+function DigitalSignatureSection({
+  form,
+  updateField,
+  isReadOnly,
+  required,
+  nameField,
+  signatureField,
+  confirmationField,
+  heading,
+  description,
+}) {
+  const canvasRef = useRef(null);
+  const isDrawingRef = useRef(false);
+  const name = form[nameField] || "";
+  const signature = form[signatureField] || "";
+  const confirmed = form[confirmationField] === true;
+  const helpId = `${signatureField}-help`;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (!signature) return;
+
+    const signatureImage = new window.Image();
+    signatureImage.onload = () => context.drawImage(signatureImage, 0, 0, canvas.width, canvas.height);
+    signatureImage.src = signature;
+    return () => {
+      signatureImage.onload = null;
+    };
+  }, [signature]);
+
+  const resetSignature = () => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+    updateField(signatureField, "");
+    updateField(confirmationField, false);
+  };
+
+  const handleNameChange = value => {
+    if (signature) resetSignature();
+    updateField(nameField, value);
+  };
+
+  const handlePointerDown = event => {
+    if (isReadOnly) return;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+
+    event.preventDefault();
+    const bounds = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / bounds.width;
+    const x = (event.clientX - bounds.left) * scaleX;
+    const y = (event.clientY - bounds.top) * (canvas.height / bounds.height);
+    context.strokeStyle = "#0f172a";
+    context.lineWidth = Math.max(2, scaleX * 2);
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x + 0.1, y + 0.1);
+    context.stroke();
+    isDrawingRef.current = true;
+    if (confirmed) updateField(confirmationField, false);
+    canvas.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = event => {
+    if (!isDrawingRef.current) return;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+
+    event.preventDefault();
+    const bounds = canvas.getBoundingClientRect();
+    context.lineTo(
+      (event.clientX - bounds.left) * (canvas.width / bounds.width),
+      (event.clientY - bounds.top) * (canvas.height / bounds.height),
+    );
+    context.stroke();
+  };
+
+  const finishDrawing = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !isDrawingRef.current) return;
+    isDrawingRef.current = false;
+    updateField(signatureField, canvas.toDataURL("image/png"));
+  };
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h3 className="mb-2 border-b border-slate-100 pb-3 text-xs font-black uppercase tracking-wide text-slate-800">{heading}</h3>
+      <p id={helpId} className="mb-3 text-xs text-slate-600">{description}</p>
+      <label htmlFor={`${signatureField}-name`} className="block text-[10px] font-bold uppercase text-slate-500">
+        Nama perawat *
+        <input
+          id={`${signatureField}-name`}
+          required={required}
+          disabled={isReadOnly}
+          maxLength={160}
+          value={name}
+          onChange={event => handleNameChange(event.target.value)}
+          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+        />
+      </label>
+      <div className="mt-3">
+        <p className="mb-1 text-[10px] font-bold uppercase text-slate-500">Gambar tanda tangan *</p>
+        <canvas
+          ref={canvasRef}
+          width={720}
+          height={180}
+          aria-label={`Area untuk menggambar tanda tangan digital: ${heading}`}
+          aria-describedby={helpId}
+          aria-disabled={isReadOnly}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishDrawing}
+          onPointerCancel={finishDrawing}
+          className={`h-auto w-full rounded-xl border border-dashed border-slate-400 bg-white touch-none ${isReadOnly ? "cursor-not-allowed" : "cursor-crosshair"}`}
+        />
+        <button
+          type="button"
+          disabled={isReadOnly || !signature}
+          onClick={resetSignature}
+          className="mt-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Hapus tanda tangan
+        </button>
+      </div>
+      <label className="mt-3 flex items-start gap-2 text-xs font-medium text-slate-700">
+        <input
+          type="checkbox"
+          required={required}
+          disabled={isReadOnly}
+          checked={confirmed}
+          onChange={event => updateField(confirmationField, event.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500"
+        />
+        Saya menyatakan tanda tangan digital ini milik saya dan informasi serah terima telah saya periksa.
+      </label>
+      <p className="mt-2 text-[10px] text-slate-500">
+        Tanda tangan tersimpan sebagai gambar dan tidak memverifikasi identitas karena form ini dapat digunakan tanpa login.
+      </p>
+    </section>
+  );
+}
+
 function PrintForm({ form }) {
   const consciousness = getGcsConsciousness(form);
 
   return (
-    <div id="serah-terima-print-root">
+    <div id="serah-terima-print-root" style={{ display: "none" }}>
       <table className="print-form-table">
         <colgroup><col /><col /></colgroup>
         <tbody>
@@ -190,8 +348,36 @@ function PrintForm({ form }) {
             <td colSpan={2} className="print-notes-cell"><b>Catatan tambahan :</b><div>{form.catatan_tambahan || "\u00a0"}</div></td>
           </tr>
           <tr className="print-signature-row">
-            <td><b>Yang Menyerahkan Pasien</b><div className="print-signature-space" /><small>(tanda tangan dan nama terang)</small></td>
-            <td><b>Yang menerima pasien</b><div className="print-signature-space" /><small>(tanda tangan dan nama terang)</small></td>
+            <td>
+              <b>Yang Menyerahkan Pasien</b>
+              {form.ttd_perawat ? (
+                <>
+                  <Image className="print-signature-image" src={form.ttd_perawat} alt="Tanda tangan digital perawat" width={720} height={180} unoptimized />
+                  <strong className="print-signature-name">{form.nama_perawat}</strong>
+                  <small>Tanda tangan digital · persetujuan dikonfirmasi</small>
+                </>
+              ) : (
+                <>
+                  <div className="print-signature-space" />
+                  <small>(tanda tangan dan nama terang)</small>
+                </>
+              )}
+            </td>
+            <td>
+              <b>Yang menerima pasien</b>
+              {form.ttd_perawat_penerima ? (
+                <>
+                  <Image className="print-signature-image" src={form.ttd_perawat_penerima} alt="Tanda tangan digital perawat penerima" width={720} height={180} unoptimized />
+                  <strong className="print-signature-name">{form.nama_perawat_penerima}</strong>
+                  <small>Tanda tangan digital · persetujuan dikonfirmasi</small>
+                </>
+              ) : (
+                <>
+                  <div className="print-signature-space" />
+                  <small>(tanda tangan dan nama terang)</small>
+                </>
+              )}
+            </td>
           </tr>
         </tbody>
       </table>
@@ -212,7 +398,7 @@ function CheckboxField({ label, checked: isChecked, onChange }) {
   );
 }
 
-export default function SerahTerimaPasienModal({ onClose }) {
+export default function SerahTerimaPasienModal({ onClose, publicMode = false }) {
   const [form, setForm] = useState(createEmptyForm);
   const [savedForm, setSavedForm] = useState(null);
   const [activeId, setActiveId] = useState(null);
@@ -220,7 +406,15 @@ export default function SerahTerimaPasienModal({ onClose }) {
   const [isDirty, setIsDirty] = useState(false);
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
-  const [loadingRecords, setLoadingRecords] = useState(true);
+  const [loadingRecords, setLoadingRecords] = useState(!publicMode);
+  const [archiveRooms, setArchiveRooms] = useState([]);
+  const [archiveRoom, setArchiveRoom] = useState("");
+  const [masterUnits, setMasterUnits] = useState([]);
+  const [masterDoctors, setMasterDoctors] = useState([]);
+  const [manualUnitAsal, setManualUnitAsal] = useState(false);
+  const [manualDokterPengirim, setManualDokterPengirim] = useState(false);
+  const [loadingPublicOptions, setLoadingPublicOptions] = useState(publicMode);
+  const [publicOptionsError, setPublicOptionsError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloadingWord, setIsDownloadingWord] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -230,8 +424,13 @@ export default function SerahTerimaPasienModal({ onClose }) {
 
   const gcsScore = useMemo(() => getGcsScore(form), [form]);
   const gcsConsciousness = getGcsConsciousness(form);
+  const doctorsForUnit = useMemo(
+    () => masterDoctors.filter(doctor => doctor.klinik.toUpperCase() === form.unit_asal.trim().toUpperCase()),
+    [form.unit_asal, masterDoctors]
+  );
 
   const loadRecords = useCallback(async (searchTerm = "") => {
+    if (publicMode) return;
     setLoadingRecords(true);
     setError("");
     try {
@@ -252,16 +451,54 @@ export default function SerahTerimaPasienModal({ onClose }) {
     } finally {
       setLoadingRecords(false);
     }
+  }, [publicMode]);
+
+  const loadPublicOptions = useCallback(async () => {
+    setLoadingPublicOptions(true);
+    setPublicOptionsError("");
+    try {
+      const response = await fetch("/api/serah-terima-pasien/public");
+      const result = await response.json();
+      const options = result.data;
+      if (
+        !response.ok ||
+        !result.success ||
+        !Array.isArray(options?.rooms) ||
+        !Array.isArray(options?.units) ||
+        !Array.isArray(options?.doctors)
+      ) {
+        throw new Error(result.error || "Gagal memuat data unit dan dokter.");
+      }
+
+      const rooms = options.rooms.filter(room => typeof room === "string" && room.trim());
+      const units = options.units.filter(unit => typeof unit === "string" && unit.trim());
+      const doctors = options.doctors.filter(doctor =>
+        typeof doctor?.nama_dokter === "string" &&
+        doctor.nama_dokter.trim() &&
+        typeof doctor?.klinik === "string" &&
+        doctor.klinik.trim()
+      );
+      setArchiveRooms(rooms);
+      setArchiveRoom(current => current && rooms.includes(current) ? current : rooms.length === 1 ? rooms[0] : "");
+      setMasterUnits(units);
+      setMasterDoctors(doctors);
+      if (rooms.length === 0) setPublicOptionsError("Belum ada ruangan akun yang terdaftar.");
+    } catch (loadError) {
+      setPublicOptionsError(loadError.message || "Gagal memuat data unit dan dokter.");
+    } finally {
+      setLoadingPublicOptions(false);
+    }
   }, []);
 
   useEffect(() => {
-    void loadRecords();
+    if (publicMode) void loadPublicOptions();
+    else void loadRecords();
     const handleKeyDown = (event) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [loadRecords, onClose]);
+  }, [loadPublicOptions, loadRecords, onClose, publicMode]);
 
   const updateField = (field, value) => {
     setForm(current => {
@@ -275,8 +512,24 @@ export default function SerahTerimaPasienModal({ onClose }) {
     setNotice("");
   };
 
+  const handleUnitAsalSelection = value => {
+    const manual = value === "__manual__";
+    setManualUnitAsal(manual);
+    setManualDokterPengirim(manual);
+    updateField("unit_asal", manual ? "" : value);
+    updateField("dokter_pengirim", "");
+  };
+
+  const handleDokterPengirimSelection = value => {
+    const manual = value === "__manual__";
+    setManualDokterPengirim(manual);
+    updateField("dokter_pengirim", manual ? "" : value);
+  };
+
   const startNewForm = () => {
     setForm(createEmptyForm());
+    setManualUnitAsal(false);
+    setManualDokterPengirim(false);
     setSavedForm(null);
     setActiveId(null);
     setIsReadOnly(false);
@@ -287,7 +540,17 @@ export default function SerahTerimaPasienModal({ onClose }) {
   };
 
   const openRecord = (record, readOnly = true) => {
-    const recordForm = { ...record.data, kesadaran: getGcsConsciousness(record.data) };
+    const recordForm = {
+      ...createEmptyForm(),
+      ...record.data,
+      nama_perawat: record.data.nama_perawat || "",
+      ttd_perawat: record.data.ttd_perawat || "",
+      konfirmasi_perawat: record.data.konfirmasi_perawat === true,
+      nama_perawat_penerima: record.data.nama_perawat_penerima || "",
+      ttd_perawat_penerima: record.data.ttd_perawat_penerima || "",
+      konfirmasi_perawat_penerima: record.data.konfirmasi_perawat_penerima === true,
+      kesadaran: getGcsConsciousness(record.data),
+    };
     setForm(recordForm);
     setSavedForm(recordForm);
     setActiveId(record.id);
@@ -300,15 +563,36 @@ export default function SerahTerimaPasienModal({ onClose }) {
 
   const handleSave = async (event) => {
     event.preventDefault();
+    if (
+      !activeId &&
+      (
+        !form.nama_perawat.trim() ||
+        !form.ttd_perawat ||
+        !form.konfirmasi_perawat ||
+        !form.nama_perawat_penerima.trim() ||
+        !form.ttd_perawat_penerima ||
+        !form.konfirmasi_perawat_penerima
+      )
+    ) {
+      setError("Lengkapi nama, tanda tangan digital, dan persetujuan dari perawat yang menyerahkan serta menerima pasien.");
+      return;
+    }
     setIsSaving(true);
     setError("");
     setNotice("");
     try {
-      const response = await fetch(activeId ? `/api/serah-terima-pasien/${activeId}` : "/api/serah-terima-pasien", {
-        method: activeId ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
+      const response = await fetch(
+        publicMode
+          ? "/api/serah-terima-pasien/public"
+          : activeId
+            ? `/api/serah-terima-pasien/${activeId}`
+            : "/api/serah-terima-pasien",
+        {
+          method: publicMode ? "POST" : activeId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(publicMode ? { ...form, archiveRoom } : form),
+        }
+      );
       const result = await response.json();
       if (response.status === 401) {
         setAuthRequired(true);
@@ -322,10 +606,12 @@ export default function SerahTerimaPasienModal({ onClose }) {
       const saved = { ...result.data.data, kesadaran: getGcsConsciousness(result.data.data) };
       setForm(saved);
       setSavedForm(saved);
-      setIsReadOnly(false);
+      setIsReadOnly(publicMode);
       setIsDirty(false);
-      setNotice("Data serah terima pasien berhasil disimpan.");
-      await loadRecords(search);
+      setNotice(publicMode
+        ? `Dokumen tersimpan ke arsip ${archiveRoom}. Arsip hanya dapat dibuka setelah login ke akun ruangan tersebut.`
+        : "Data serah terima pasien berhasil disimpan.");
+      if (!publicMode) await loadRecords(search);
     } catch (saveError) {
       setError(saveError.message || "Gagal menyimpan data serah terima.");
     } finally {
@@ -384,17 +670,18 @@ export default function SerahTerimaPasienModal({ onClose }) {
         image.src = image.src;
       });
 
-      const printStyles = Array.from(document.querySelectorAll("style"))
-        .filter(style => style.textContent.includes("#serah-terima-print-root"))
-        .map(style => style.outerHTML)
-        .join("");
+      const printStyles = Array.from(document.styleSheets)
+        .filter(stylesheet => !stylesheet.href || new URL(stylesheet.href).origin === window.location.origin)
+        .flatMap(stylesheet => Array.from(stylesheet.cssRules))
+        .map(rule => rule.cssText)
+        .join("\n");
       printWindow.document.open();
       printWindow.document.write(`<!doctype html>
         <html lang="id">
           <head>
             <meta charset="utf-8">
             <title>Serah Terima Pasien Antar Unit</title>
-            ${printStyles}
+            <style>${printStyles}</style>
             <style>
               @page { size: A4 portrait; margin: 8mm 9mm; }
               html, body { margin: 0; padding: 0; background: #fff; }
@@ -402,7 +689,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
               #serah-terima-print-root { display: block !important; position: static !important; width: 190mm !important; margin: 0 auto !important; }
             </style>
           </head>
-          <body>${printCopy.outerHTML}</body>
+          <body class="serah-terima-print">${printCopy.outerHTML}</body>
         </html>`);
       printWindow.document.close();
 
@@ -451,7 +738,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
       printRoot.style.setProperty("left", "0", "important");
       printRoot.style.setProperty("z-index", "-1", "important");
       printRoot.style.setProperty("width", "190mm", "important");
-      await printRoot.querySelector("img")?.decode();
+      await Promise.all(Array.from(printRoot.querySelectorAll("img"), image => image.decode()));
       const bounds = printRoot.getBoundingClientRect();
       const canvas = await html2canvas(printRoot, {
         backgroundColor: "#ffffff",
@@ -537,7 +824,16 @@ export default function SerahTerimaPasienModal({ onClose }) {
             </button>
           </div>
 
-          <div className="grid max-h-[calc(96dvh-4.5rem)] overflow-y-auto lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]">
+          {publicMode && (
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 sm:px-6">
+              <span>Gunakan hanya jika berwenang menangani data pasien. Arsip hanya dapat dibuka dengan akun ruangan asal.</span>
+              <Link href="/view-jadwal?openSerahTerima=1" className="shrink-0 font-bold text-emerald-800 underline">
+                Buka arsip
+              </Link>
+            </div>
+          )}
+
+          <div className={`grid overflow-y-auto ${publicMode ? "max-h-[calc(96dvh-7rem)]" : "max-h-[calc(96dvh-4.5rem)] lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]"}`}>
             <div ref={formRef} className="min-w-0 p-3 sm:p-5">
               {authRequired ? (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
@@ -559,7 +855,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
                           {activeId && <p className="mt-1 text-[10px] font-semibold text-slate-500">Dokumen #{activeId} · {isReadOnly ? "Mode lihat" : isDirty ? "Perubahan belum disimpan" : "Tersimpan"}</p>}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          {isReadOnly && <button type="button" onClick={() => setIsReadOnly(false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[10px] font-bold text-blue-800"><Edit3 size={13} /> Ubah</button>}
+                          {isReadOnly && !publicMode && <button type="button" onClick={() => setIsReadOnly(false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[10px] font-bold text-blue-800"><Edit3 size={13} /> Ubah</button>}
                           {activeId && !isReadOnly && <button type="button" onClick={cancelEdit} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600">Batal edit</button>}
                           <button type="button" onClick={startNewForm} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-[10px] font-bold text-white"><Plus size={13} /> Form baru</button>
                         </div>
@@ -588,18 +884,104 @@ export default function SerahTerimaPasienModal({ onClose }) {
                         <label className="text-[10px] font-bold uppercase text-slate-500 sm:col-span-2">Alamat
                           <textarea disabled={isReadOnly} rows={2} maxLength={1000} value={form.alamat} onChange={event => updateField("alamat", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
                         </label>
-                        <label className="text-[10px] font-bold uppercase text-slate-500">Dari unit *
-                          <input required disabled={isReadOnly} maxLength={160} value={form.unit_asal} onChange={event => updateField("unit_asal", event.target.value)} placeholder="Contoh: Poliklinik Penyakit Dalam" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
-                        </label>
+                        {publicMode ? (
+                          <div>
+                            <label htmlFor="serah-terima-unit-asal" className="text-[10px] font-bold uppercase text-slate-500">Dari unit *</label>
+                            <select
+                              id="serah-terima-unit-asal"
+                              required
+                              disabled={isReadOnly || loadingPublicOptions}
+                              value={manualUnitAsal ? "__manual__" : form.unit_asal}
+                              onChange={event => handleUnitAsalSelection(event.target.value)}
+                              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+                            >
+                              <option value="">{loadingPublicOptions ? "Memuat unit..." : "Pilih unit dari master dokter"}</option>
+                              {masterUnits.map(unit => <option key={unit} value={unit}>{unit}</option>)}
+                              <option value="__manual__">Input unit/ruangan manual</option>
+                            </select>
+                            {manualUnitAsal && (
+                              <input
+                                required
+                                disabled={isReadOnly}
+                                maxLength={160}
+                                value={form.unit_asal}
+                                onChange={event => updateField("unit_asal", event.target.value)}
+                                placeholder="Masukkan nama unit/ruangan"
+                                aria-label="Nama unit atau ruangan manual"
+                                className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <label className="text-[10px] font-bold uppercase text-slate-500">Dari unit *
+                            <input required disabled={isReadOnly} maxLength={160} value={form.unit_asal} onChange={event => updateField("unit_asal", event.target.value)} placeholder="Contoh: Poliklinik Penyakit Dalam" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
+                          </label>
+                        )}
+                        {publicMode && (
+                          <div>
+                            <label htmlFor="serah-terima-archive-room" className="text-[10px] font-bold uppercase text-slate-500">Simpan arsip ke ruangan *
+                              <select
+                                id="serah-terima-archive-room"
+                                required
+                                disabled={isReadOnly || loadingPublicOptions || archiveRooms.length === 0}
+                                value={archiveRoom}
+                                onChange={event => setArchiveRoom(event.target.value)}
+                                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+                              >
+                                <option value="">{loadingPublicOptions ? "Memuat daftar ruangan..." : "Pilih ruangan arsip"}</option>
+                                {archiveRooms.map(room => <option key={room} value={room}>{room}</option>)}
+                              </select>
+                            </label>
+                            {publicOptionsError && (
+                              <p role="alert" className="mt-1 text-[10px] font-semibold text-red-700">
+                                {publicOptionsError}{" "}
+                                <button type="button" onClick={() => void loadPublicOptions()} disabled={loadingPublicOptions} className="underline disabled:opacity-50">
+                                  Coba lagi
+                                </button>
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <label className="text-[10px] font-bold uppercase text-slate-500">Unit tujuan *
                           <input required disabled={isReadOnly} maxLength={160} value={form.unit_tujuan} onChange={event => updateField("unit_tujuan", event.target.value)} placeholder="Contoh: Bangsal / IGD" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
                         </label>
                         <label className="text-[10px] font-bold uppercase text-slate-500">Tanggal serah terima *
                           <input required type="date" disabled={isReadOnly} value={form.tanggal} onChange={event => updateField("tanggal", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
                         </label>
-                        <label className="text-[10px] font-bold uppercase text-slate-500">Dokter pengirim
-                          <input disabled={isReadOnly} maxLength={200} value={form.dokter_pengirim} onChange={event => updateField("dokter_pengirim", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
-                        </label>
+                        {publicMode ? (
+                          <div>
+                            <label htmlFor="serah-terima-dokter-pengirim" className="text-[10px] font-bold uppercase text-slate-500">Dokter pengirim</label>
+                            {!manualUnitAsal && doctorsForUnit.length > 0 && !manualDokterPengirim ? (
+                              <select
+                                id="serah-terima-dokter-pengirim"
+                                disabled={isReadOnly || !form.unit_asal}
+                                value={form.dokter_pengirim}
+                                onChange={event => handleDokterPengirimSelection(event.target.value)}
+                                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+                              >
+                                <option value="">Pilih dokter dari master</option>
+                                {doctorsForUnit.map((doctor, index) => (
+                                  <option key={`${doctor.nama_dokter}-${index}`} value={doctor.nama_dokter}>{doctor.nama_dokter}</option>
+                                ))}
+                                <option value="__manual__">Input dokter manual</option>
+                              </select>
+                            ) : (
+                              <input
+                                id="serah-terima-dokter-pengirim"
+                                disabled={isReadOnly || (!manualUnitAsal && !form.unit_asal)}
+                                maxLength={200}
+                                value={form.dokter_pengirim}
+                                onChange={event => updateField("dokter_pengirim", event.target.value)}
+                                placeholder={manualUnitAsal || form.unit_asal ? "Masukkan nama dokter" : "Pilih Dari unit terlebih dahulu"}
+                                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100"
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <label className="text-[10px] font-bold uppercase text-slate-500">Dokter pengirim
+                            <input disabled={isReadOnly} maxLength={200} value={form.dokter_pengirim} onChange={event => updateField("dokter_pengirim", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
+                          </label>
+                        )}
                         <label className="text-[10px] font-bold uppercase text-slate-500 sm:col-span-2">Nama petugas unit tujuan yang dihubungi
                           <input disabled={isReadOnly} maxLength={200} value={form.petugas_tujuan} onChange={event => updateField("petugas_tujuan", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
                         </label>
@@ -697,9 +1079,32 @@ export default function SerahTerimaPasienModal({ onClose }) {
                       </label>
                     </section>
 
+                    <DigitalSignatureSection
+                      form={form}
+                      updateField={updateField}
+                      isReadOnly={isReadOnly}
+                      required={!activeId}
+                      nameField="nama_perawat"
+                      signatureField="ttd_perawat"
+                      confirmationField="konfirmasi_perawat"
+                      heading="Tanda tangan digital perawat yang menyerahkan"
+                      description="Tanda tangan ini mengisi kolom “Yang Menyerahkan Pasien” pada dokumen cetak."
+                    />
+                    <DigitalSignatureSection
+                      form={form}
+                      updateField={updateField}
+                      isReadOnly={isReadOnly}
+                      required={!activeId}
+                      nameField="nama_perawat_penerima"
+                      signatureField="ttd_perawat_penerima"
+                      confirmationField="konfirmasi_perawat_penerima"
+                      heading="Tanda tangan digital perawat yang menerima"
+                      description="Tanda tangan ini mengisi kolom “Yang menerima pasien” pada dokumen cetak."
+                    />
+
                     {!isReadOnly && (
                       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">
-                        <button type="submit" disabled={isSaving} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-xs font-black text-white hover:bg-emerald-800 disabled:opacity-60">
+                        <button type="submit" disabled={isSaving || (publicMode && (!archiveRoom || loadingPublicOptions))} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-xs font-black text-white hover:bg-emerald-800 disabled:opacity-60">
                           {isSaving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
                           {isSaving ? "Menyimpan..." : activeId ? "Simpan perubahan" : "Simpan dokumen"}
                         </button>
@@ -724,7 +1129,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
               )}
             </div>
 
-            <aside className="border-t border-slate-200 bg-white p-3 sm:p-5 lg:border-l lg:border-t-0">
+            {!publicMode && <aside className="border-t border-slate-200 bg-white p-3 sm:p-5 lg:border-l lg:border-t-0">
               <div className="mb-3">
                 <h3 className="text-xs font-black uppercase tracking-wide text-slate-800">Arsip dokumen</h3>
                 <p className="mt-1 text-[10px] text-slate-500">Cari pasien yang sudah pernah disimpan.</p>
@@ -757,264 +1162,12 @@ export default function SerahTerimaPasienModal({ onClose }) {
                   {search ? "Tidak ada dokumen yang sesuai dengan pencarian." : "Belum ada dokumen tersimpan."}
                 </p>
               )}
-            </aside>
+            </aside>}
           </div>
         </section>
       </div>
 
       <PrintForm form={form} />
-      <style jsx global>{`
-        #serah-terima-print-root {
-          display: none;
-          box-sizing: border-box;
-          color: #111;
-          font-family: "Times New Roman", serif;
-          font-size: 8.5pt;
-          line-height: 1.15;
-          background: #fff;
-        }
-        .print-form-table {
-          width: 100%;
-          border: 0.7pt solid #222;
-          border-collapse: collapse;
-          table-layout: fixed;
-          font: inherit;
-        }
-        .print-form-table th,
-        .print-form-table td {
-          border: 0.55pt solid #333;
-          padding: 1mm 1.5mm;
-          vertical-align: top;
-          font-weight: normal;
-        }
-        .print-header-cell {
-          padding: 0 !important;
-        }
-        .print-letterhead {
-          display: grid;
-          grid-template-columns: 11% 49% 40%;
-          min-height: 19mm;
-          align-items: stretch;
-        }
-        .print-emblem {
-          display: grid;
-          place-items: center;
-          border-right: 0.55pt solid #333;
-          padding: 1mm;
-        }
-        .print-emblem img {
-          width: 10mm;
-          height: 15mm;
-          object-fit: contain;
-        }
-        .print-hospital {
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          border-right: 0.55pt solid #333;
-          padding: 1mm;
-          text-align: center;
-        }
-        .print-hospital b {
-          font-size: 9.5pt;
-        }
-        .print-hospital small {
-          margin-top: 0.5mm;
-          font-size: 6pt;
-          line-height: 1.05;
-        }
-        .print-identities {
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          gap: 0.4mm;
-          padding: 0.8mm 1.2mm;
-          font-size: 7pt;
-        }
-        .print-identities > div {
-          display: flex;
-          align-items: baseline;
-          gap: 1mm;
-          min-height: 3.5mm;
-          white-space: nowrap;
-          min-width: 0;
-        }
-        .print-identities > div > b {
-          min-width: 13mm;
-          font-weight: normal;
-        }
-        .print-identities .print-value {
-          min-width: 5mm;
-        }
-        .print-address-row {
-          align-items: flex-start !important;
-          white-space: normal !important;
-        }
-        .print-identities .print-address-value {
-          min-width: 0;
-          max-width: calc(100% - 14mm);
-          white-space: normal;
-          overflow-wrap: anywhere;
-          line-height: 1.15;
-        }
-        .print-sex {
-          display: inline-flex;
-          align-items: center;
-          gap: 0.5mm;
-        }
-        .print-value {
-          display: inline-block;
-          min-width: 12mm;
-          min-height: 3.5mm;
-          flex: 1 1 auto;
-          box-sizing: border-box;
-          padding-bottom: 0.6mm;
-          background-image: repeating-linear-gradient(to right, #555 0 0.25mm, transparent 0.25mm 1mm);
-          background-repeat: repeat-x;
-          background-position: left bottom;
-          background-size: auto 0.25mm;
-          vertical-align: bottom;
-          overflow-wrap: anywhere;
-        }
-        .print-value-filled {
-          background-image: none;
-        }
-        .print-field-row {
-          display: flex;
-          align-items: baseline;
-          gap: 1mm;
-          min-height: 3.3mm;
-        }
-        .print-field-row .print-value {
-          min-width: 8mm;
-        }
-        .print-title {
-          padding: 0.8mm !important;
-          text-align: center;
-          font-size: 9pt;
-          font-weight: bold !important;
-        }
-        .print-section-title {
-          padding: 0.8mm 1.5mm !important;
-          text-align: left;
-          font-size: 8pt;
-          font-weight: normal !important;
-        }
-        .print-check {
-          display: inline-grid;
-          width: 2.2mm;
-          height: 2.2mm;
-          flex: 0 0 2.2mm;
-          place-items: center;
-          border: 0.55pt solid #222;
-          font-family: Arial, sans-serif;
-          font-size: 6pt;
-          line-height: 1;
-          vertical-align: -0.3mm;
-        }
-        .print-check-checked {
-          font-weight: bold;
-        }
-        .print-exam-row {
-          display: flex;
-          min-height: 4mm;
-          align-items: baseline;
-          gap: 1.5mm;
-        }
-        .print-bullet {
-          width: 3mm;
-          flex: 0 0 3mm;
-          text-align: center;
-        }
-        .print-consciousness {
-          align-items: center;
-        }
-        .print-options {
-          display: flex;
-          flex: 1;
-          justify-content: space-between;
-          gap: 1mm;
-        }
-        .print-options > span {
-          white-space: nowrap;
-        }
-        .print-check-item {
-          display: grid;
-          width: 100%;
-          min-height: 4mm;
-          grid-template-columns: 2.2mm auto minmax(8mm, 1fr);
-          align-items: baseline;
-          gap: 1mm;
-        }
-        .print-check-item > .print-check {
-          align-self: center;
-        }
-        .print-detail-value {
-          min-width: 5mm;
-        }
-        .print-notes-cell {
-          height: 80mm;
-          vertical-align: top !important;
-        }
-        .print-notes-cell > div {
-          margin-top: 1mm;
-          white-space: pre-wrap;
-        }
-        .print-signature-row > td {
-          height: 27mm;
-          padding: 1mm 4mm !important;
-          text-align: center;
-        }
-        .print-signature-row > td > b {
-          font-weight: normal;
-        }
-        .print-signature-space {
-          height: 15mm;
-          border-bottom: 0.45pt dotted #333;
-        }
-        .print-signature-row small {
-          font-size: 6pt;
-        }
-        .print-footer {
-          display: flex;
-          justify-content: space-between;
-          margin: 2mm 1mm 0;
-          font-size: 6pt;
-        }
-        @media print {
-          @page {
-            size: A4 portrait;
-            margin: 8mm 9mm;
-          }
-          html,
-          body {
-            margin: 0 !important;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          #serah-terima-print-root,
-          #serah-terima-print-root * {
-            visibility: visible !important;
-          }
-          #serah-terima-print-root {
-            position: absolute !important;
-            top: 0 !important;
-            left: 0 !important;
-            display: block !important;
-            width: 190mm !important;
-            box-sizing: border-box !important;
-          }
-          .print-form-table tr,
-          .print-form-table,
-          .print-signature-row,
-          .print-notes-cell {
-            break-inside: avoid;
-            page-break-inside: avoid;
-          }
-        }
-      `}</style>
     </>
   );
 }

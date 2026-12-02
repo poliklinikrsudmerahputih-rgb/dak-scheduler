@@ -547,3 +547,304 @@ input:-webkit-autofill:focus {
     transition-duration: 0.01ms !important;
   }
 }
+
+#serah-terima-print-root {
+  display: none;
+  box-sizing: border-box;
+  color: #111;
+  font-family: "Times New Roman", serif;
+  font-size: 8.5pt;
+  line-height: 1.15;
+  background: #fff;
+}
+
+.print-form-table {
+  width: 100%;
+  border: 0.7pt solid #222;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: inherit;
+}
+
+.print-form-table th,
+.print-form-table td {
+  border: 0.55pt solid #333;
+  padding: 1mm 1.5mm;
+  vertical-align: top;
+  font-weight: normal;
+}
+
+.print-header-cell {
+  padding: 0 !important;
+}
+
+.print-letterhead {
+  display: grid;
+  grid-template-columns: 11% 49% 40%;
+  min-height: 19mm;
+  align-items: stretch;
+}
+
+.print-emblem {
+  display: grid;
+  place-items: center;
+  border-right: 0.55pt solid #333;
+  padding: 1mm;
+}
+
+.print-emblem img {
+  width: 10mm;
+  height: 15mm;
+  object-fit: contain;
+}
+
+.print-hospital {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  border-right: 0.55pt solid #333;
+  padding: 1mm;
+  text-align: center;
+}
+
+.print-hospital b {
+  font-size: 9.5pt;
+}
+
+.print-hospital small {
+  margin-top: 0.5mm;
+  font-size: 6pt;
+  line-height: 1.05;
+}
+
+.print-identities {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.4mm;
+  padding: 0.8mm 1.2mm;
+  font-size: 7pt;
+}
+
+.print-identities > div {
+  display: flex;
+  align-items: baseline;
+  gap: 1mm;
+  min-height: 3.5mm;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.print-identities > div > b {
+  min-width: 13mm;
+  font-weight: normal;
+}
+
+.print-identities .print-value {
+  min-width: 5mm;
+}
+
+.print-address-row {
+  align-items: flex-start !important;
+  white-space: normal !important;
+}
+
+.print-identities .print-address-value {
+  min-width: 0;
+  max-width: calc(100% - 14mm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.print-sex {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5mm;
+}
+
+.print-value {
+  display: inline-block;
+  min-width: 12mm;
+  min-height: 3.5mm;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  padding-bottom: 0.6mm;
+  background-image: repeating-linear-gradient(to right, #555 0 0.25mm, transparent 0.25mm 1mm);
+  background-repeat: repeat-x;
+  background-position: left bottom;
+  background-size: auto 0.25mm;
+  vertical-align: bottom;
+  overflow-wrap: anywhere;
+}
+
+.print-value-filled {
+  background-image: none;
+}
+
+.print-field-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1mm;
+  min-height: 3.3mm;
+}
+
+.print-field-row .print-value {
+  min-width: 8mm;
+}
+
+.print-title {
+  padding: 0.8mm !important;
+  text-align: center;
+  font-size: 9pt;
+  font-weight: bold !important;
+}
+
+.print-section-title {
+  padding: 0.8mm 1.5mm !important;
+  text-align: left;
+  font-size: 8pt;
+  font-weight: normal !important;
+}
+
+.print-check {
+  display: inline-grid;
+  width: 2.2mm;
+  height: 2.2mm;
+  flex: 0 0 2.2mm;
+  place-items: center;
+  border: 0.55pt solid #222;
+  font-family: Arial, sans-serif;
+  font-size: 6pt;
+  line-height: 1;
+  vertical-align: -0.3mm;
+}
+
+.print-check-checked {
+  font-weight: bold;
+}
+
+.print-exam-row {
+  display: flex;
+  min-height: 4mm;
+  align-items: baseline;
+  gap: 1.5mm;
+}
+
+.print-bullet {
+  width: 3mm;
+  flex: 0 0 3mm;
+  text-align: center;
+}
+
+.print-consciousness {
+  align-items: center;
+}
+
+.print-options {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 1mm;
+}
+
+.print-options > span {
+  white-space: nowrap;
+}
+
+.print-check-item {
+  display: grid;
+  width: 100%;
+  min-height: 4mm;
+  grid-template-columns: 2.2mm auto minmax(8mm, 1fr);
+  align-items: baseline;
+  gap: 1mm;
+}
+
+.print-check-item > .print-check {
+  align-self: center;
+}
+
+.print-detail-value {
+  min-width: 5mm;
+}
+
+.print-notes-cell {
+  height: 80mm;
+  vertical-align: top !important;
+}
+
+.print-notes-cell > div {
+  margin-top: 1mm;
+  white-space: pre-wrap;
+}
+
+.print-signature-row > td {
+  height: 27mm;
+  padding: 1mm 4mm !important;
+  text-align: center;
+}
+
+.print-signature-row > td > b {
+  font-weight: normal;
+}
+
+.print-signature-space {
+  height: 15mm;
+  border-bottom: 0.45pt dotted #333;
+}
+
+.print-signature-image {
+  display: block;
+  width: auto;
+  max-width: 35mm;
+  height: 14mm;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.print-signature-name {
+  display: block;
+  margin-top: -1mm;
+  font-weight: normal;
+}
+
+.print-signature-row small {
+  font-size: 6pt;
+}
+
+.print-footer {
+  display: flex;
+  justify-content: space-between;
+  margin: 2mm 1mm 0;
+  font-size: 6pt;
+}
+
+@media print {
+  .serah-terima-print * {
+    visibility: hidden !important;
+  }
+
+  .serah-terima-print #serah-terima-print-root,
+  .serah-terima-print #serah-terima-print-root * {
+    visibility: visible !important;
+  }
+
+  .serah-terima-print #serah-terima-print-root {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    display: block !important;
+    width: 190mm !important;
+    box-sizing: border-box !important;
+  }
+
+  .serah-terima-print .print-form-table tr,
+  .serah-terima-print .print-form-table,
+  .serah-terima-print .print-signature-row,
+  .serah-terima-print .print-notes-cell {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

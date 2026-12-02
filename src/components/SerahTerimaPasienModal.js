@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jsPDF } from "jspdf";
+import html2canvas from "html2canvas";
 import Image from "next/image";
+import { consciousnessOptions, getGcsConsciousness, getGcsScore } from "@/lib/gcs.mjs";
 import {
   AlertCircle,
   CheckCircle2,
@@ -64,12 +66,6 @@ const createEmptyForm = () => ({
   catatan_tambahan: "",
 });
 
-const getGcsScore = (form) => {
-  const values = [form.gcs_e, form.gcs_m, form.gcs_v];
-  if (values.some(value => value === "")) return "";
-  return values.reduce((total, value) => total + Number(value), 0);
-};
-
 const formatDate = (value, emptyValue = "—") => {
   if (!value) return emptyValue;
   const [year, month, day] = value.split("-");
@@ -81,7 +77,8 @@ function PrintCheck({ checked: isChecked }) {
 }
 
 function PrintValue({ value, className = "" }) {
-  return <span className={`print-value ${className}`}>{value || "\u00a0"}</span>;
+  const hasValue = value !== "" && value !== null && value !== undefined;
+  return <span className={`print-value${hasValue ? " print-value-filled" : ""} ${className}`}>{hasValue ? value : "\u00a0"}</span>;
 }
 
 function PrintCheckItem({ checked: isChecked, label, detail }) {
@@ -95,7 +92,7 @@ function PrintCheckItem({ checked: isChecked, label, detail }) {
 }
 
 function PrintForm({ form }) {
-  const consciousnessOptions = ["Compos Mentis", "Apatis", "Somnolen", "Soporcoma", "Coma"];
+  const consciousness = getGcsConsciousness(form);
 
   return (
     <div id="serah-terima-print-root">
@@ -114,10 +111,10 @@ function PrintForm({ form }) {
                   <small>Jl. Raya Magelang - Yogyakarta KM. 5 Mungkidan,<br />Danurejo, Mertoyudan, Kab. Magelang</small>
                 </div>
                 <div className="print-identities">
-                  <div><b>NO. RM</b><PrintValue value={form.no_rm} /><span className="print-sex"><PrintCheck checked={form.jenis_kelamin === "P"} /> P &nbsp; <PrintCheck checked={form.jenis_kelamin === "L"} /> L</span></div>
+                    <div><b>NO. RM</b><PrintValue value={form.no_rm} /><span className="print-sex"><PrintCheck checked={form.jenis_kelamin === "P"} /> P &nbsp; <PrintCheck checked={form.jenis_kelamin === "L"} /> L</span></div>
                   <div><b>NAMA</b><PrintValue value={form.nama_pasien} /></div>
                   <div><b>TGL. LAHIR</b><PrintValue value={formatDate(form.tanggal_lahir, "")} /></div>
-                  <div><b>ALAMAT</b><PrintValue value={form.alamat} /></div>
+                  <div className="print-address-row"><b>ALAMAT</b><PrintValue value={form.alamat} className="print-address-value" /></div>
                 </div>
               </div>
             </td>
@@ -143,7 +140,7 @@ function PrintForm({ form }) {
             <td colSpan={2}>
               <div className="print-exam-row print-consciousness">
                 <span className="print-bullet">•</span><b>Kesadaran</b>
-                <div className="print-options">{consciousnessOptions.map(value => <span key={value}><PrintCheck checked={form.kesadaran === value} /> {value}</span>)}</div>
+                <div className="print-options">{consciousnessOptions.map(option => <span key={option.value}><PrintCheck checked={consciousness === option.value} /> {option.value}</span>)}</div>
               </div>
             </td>
           </tr>
@@ -199,7 +196,7 @@ function PrintForm({ form }) {
         </tbody>
       </table>
       <footer className="print-footer">
-        <span>Berilah tanda <b>✓</b> pada <PrintCheck checked={false} /> yang sesuai<br />RI/IGD/RJ 17</span>
+        <span>Berilah tanda <b>✓</b> pada <PrintCheck checked={false} /> yang sesuai<br />RJ/IGD/RI 17</span>
         <span>RM</span>
       </footer>
     </div>
@@ -225,13 +222,14 @@ export default function SerahTerimaPasienModal({ onClose }) {
   const [search, setSearch] = useState("");
   const [loadingRecords, setLoadingRecords] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDownloadingWord, setIsDownloadingWord] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [recordToPrint, setRecordToPrint] = useState(null);
   const formRef = useRef(null);
 
   const gcsScore = useMemo(() => getGcsScore(form), [form]);
+  const gcsConsciousness = getGcsConsciousness(form);
 
   const loadRecords = useCallback(async (searchTerm = "") => {
     setLoadingRecords(true);
@@ -266,7 +264,13 @@ export default function SerahTerimaPasienModal({ onClose }) {
   }, [loadRecords, onClose]);
 
   const updateField = (field, value) => {
-    setForm(current => ({ ...current, [field]: value }));
+    setForm(current => {
+      const next = { ...current, [field]: value };
+      if (["gcs_e", "gcs_m", "gcs_v"].includes(field)) {
+        next.kesadaran = getGcsConsciousness(next);
+      }
+      return next;
+    });
     setIsDirty(true);
     setNotice("");
   };
@@ -283,8 +287,9 @@ export default function SerahTerimaPasienModal({ onClose }) {
   };
 
   const openRecord = (record, readOnly = true) => {
-    setForm(record.data);
-    setSavedForm(record.data);
+    const recordForm = { ...record.data, kesadaran: getGcsConsciousness(record.data) };
+    setForm(recordForm);
+    setSavedForm(recordForm);
     setActiveId(record.id);
     setIsReadOnly(readOnly);
     setIsDirty(false);
@@ -314,8 +319,9 @@ export default function SerahTerimaPasienModal({ onClose }) {
       }
 
       setActiveId(result.data.id);
-      setForm(result.data.data);
-      setSavedForm(result.data.data);
+      const saved = { ...result.data.data, kesadaran: getGcsConsciousness(result.data.data) };
+      setForm(saved);
+      setSavedForm(saved);
       setIsReadOnly(false);
       setIsDirty(false);
       setNotice("Data serah terima pasien berhasil disimpan.");
@@ -349,13 +355,76 @@ export default function SerahTerimaPasienModal({ onClose }) {
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!activeId || isDirty) {
       setError("Simpan perubahan terlebih dahulu sebelum mencetak.");
       return;
     }
-    setRecordToPrint(form);
-    window.setTimeout(() => window.print(), 50);
+    const printRoot = document.getElementById("serah-terima-print-root");
+    if (!printRoot) {
+      setError("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
+      return;
+    }
+
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("Jendela cetak diblokir browser. Izinkan pop-up lalu coba kembali.");
+      return;
+    }
+
+    setError("");
+    try {
+      const printCopy = printRoot.cloneNode(true);
+      printCopy.style.setProperty("display", "block", "important");
+      printCopy.style.setProperty("position", "static", "important");
+      printCopy.style.setProperty("width", "190mm", "important");
+      printCopy.style.setProperty("margin", "0 auto", "important");
+      printCopy.style.setProperty("visibility", "visible", "important");
+      printCopy.querySelectorAll("img").forEach(image => {
+        image.src = image.src;
+      });
+
+      const printStyles = Array.from(document.querySelectorAll("style"))
+        .filter(style => style.textContent.includes("#serah-terima-print-root"))
+        .map(style => style.outerHTML)
+        .join("");
+      printWindow.document.open();
+      printWindow.document.write(`<!doctype html>
+        <html lang="id">
+          <head>
+            <meta charset="utf-8">
+            <title>Serah Terima Pasien Antar Unit</title>
+            ${printStyles}
+            <style>
+              @page { size: A4 portrait; margin: 8mm 9mm; }
+              html, body { margin: 0; padding: 0; background: #fff; }
+              #serah-terima-print-root, #serah-terima-print-root * { visibility: visible !important; }
+              #serah-terima-print-root { display: block !important; position: static !important; width: 190mm !important; margin: 0 auto !important; }
+            </style>
+          </head>
+          <body>${printCopy.outerHTML}</body>
+        </html>`);
+      printWindow.document.close();
+
+      await Promise.all(Array.from(printWindow.document.images, image => {
+        if (image.complete) {
+          return image.naturalWidth > 0
+            ? Promise.resolve()
+            : Promise.reject(new Error("Logo rumah sakit gagal dimuat untuk cetak."));
+        }
+        return new Promise((resolve, reject) => {
+          image.addEventListener("load", resolve, { once: true });
+          image.addEventListener("error", () => reject(new Error("Logo rumah sakit gagal dimuat untuk cetak.")), { once: true });
+        });
+      }));
+      await new Promise(resolve => printWindow.requestAnimationFrame(() => printWindow.requestAnimationFrame(resolve)));
+      printWindow.onafterprint = () => printWindow.close();
+      printWindow.focus();
+      printWindow.print();
+    } catch (printError) {
+      printWindow.close();
+      setError(printError.message || "Gagal menyiapkan tampilan cetak.");
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -383,20 +452,51 @@ export default function SerahTerimaPasienModal({ onClose }) {
       printRoot.style.setProperty("z-index", "-1", "important");
       printRoot.style.setProperty("width", "190mm", "important");
       await printRoot.querySelector("img")?.decode();
-      await pdf.html(printRoot, {
-        x: 10,
-        y: 8,
-        width: 190,
-        windowWidth: Math.ceil(printRoot.getBoundingClientRect().width),
-        autoPaging: "text",
-        html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+      const bounds = printRoot.getBoundingClientRect();
+      const canvas = await html2canvas(printRoot, {
+        backgroundColor: "#ffffff",
+        scale: 3,
+        useCORS: true,
+        windowWidth: Math.ceil(bounds.width),
       });
+      if (!canvas.width || !canvas.height) {
+        throw new Error("Form tidak berhasil dirender. Silakan coba kembali.");
+      }
+
+      const margin = 7;
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const fitScale = Math.min(
+        (pageWidth - margin * 2) / canvas.width,
+        (pageHeight - margin * 2) / canvas.height,
+      );
+      const imageWidth = canvas.width * fitScale;
+      const imageHeight = canvas.height * fitScale;
+      const imageData = canvas.toDataURL("image/png");
+      pdf.addImage(imageData, "PNG", (pageWidth - imageWidth) / 2, (pageHeight - imageHeight) / 2, imageWidth, imageHeight);
       pdf.save(`serah-terima-pasien-${filename}.pdf`);
     } catch (downloadError) {
       setError(downloadError.message || "Gagal membuat PDF.");
     } finally {
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
+    }
+  };
+
+  const handleDownloadWord = async () => {
+    if (!form.no_rm || !form.nama_pasien || !form.diagnosis) {
+      setError("Lengkapi No. RM, nama pasien, dan diagnosis sebelum mengunduh Word.");
+      return;
+    }
+    setIsDownloadingWord(true);
+    setError("");
+    try {
+      const { downloadSerahTerimaPasienWord } = await import("@/lib/exportSerahTerimaPasien");
+      await downloadSerahTerimaPasienWord(form);
+    } catch (downloadError) {
+      setError(downloadError.message || "Gagal membuat dokumen Word.");
+    } finally {
+      setIsDownloadingWord(false);
     }
   };
 
@@ -515,12 +615,6 @@ export default function SerahTerimaPasienModal({ onClose }) {
                         <label className="text-[10px] font-bold uppercase text-slate-500 sm:col-span-2">Keluhan
                           <textarea disabled={isReadOnly} rows={2} maxLength={2000} value={form.keluhan} onChange={event => updateField("keluhan", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100" />
                         </label>
-                        <label className="text-[10px] font-bold uppercase text-slate-500 sm:col-span-2">Kesadaran
-                          <select disabled={isReadOnly} value={form.kesadaran} onChange={event => updateField("kesadaran", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-emerald-500 disabled:bg-slate-100">
-                            <option value="">Pilih kesadaran</option>
-                            {["Compos Mentis", "Apatis", "Somnolen", "Soporcoma", "Coma"].map(value => <option key={value} value={value}>{value}</option>)}
-                          </select>
-                        </label>
                         {[
                           ["gcs_e", "GCS E (1–4)", 4],
                           ["gcs_m", "GCS M (1–6)", 6],
@@ -531,6 +625,22 @@ export default function SerahTerimaPasienModal({ onClose }) {
                           </label>
                         ))}
                         <div className="flex items-end rounded-xl bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-900">GCS Skor: {gcsScore || "—"}</div>
+                        <fieldset className="rounded-xl border border-slate-200 px-3 py-2 sm:col-span-2">
+                          <legend className="px-1 text-[10px] font-bold uppercase text-slate-500">Kesadaran otomatis dari GCS</legend>
+                          <div className="flex flex-wrap gap-x-5 gap-y-2">
+                            {consciousnessOptions.map(option => (
+                              <label key={option.value} className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                                <input type="checkbox" checked={gcsConsciousness === option.value} disabled className="h-4 w-4 accent-emerald-700" />
+                                {option.value} ({option.range})
+                              </label>
+                            ))}
+                          </div>
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            {gcsScore
+                              ? "Centang dihitung otomatis dari skor total GCS; skor E, M, dan V tetap dicatat."
+                              : "Isi GCS E, M, dan V yang valid untuk menentukan kategori."}
+                          </p>
+                        </fieldset>
                         {[
                           ["tensi", "Tensi", "mmHg"],
                           ["nadi", "Nadi", "x/menit"],
@@ -599,12 +709,14 @@ export default function SerahTerimaPasienModal({ onClose }) {
                       <div className="flex flex-wrap justify-end gap-2">
                         <button type="button" onClick={handlePrint} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100"><Printer size={16} /> Cetak</button>
                         <button type="button" onClick={handleDownloadPdf} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800"><Download size={16} /> Unduh PDF</button>
+                        <button type="button" disabled={isDownloadingWord} onClick={handleDownloadWord} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{isDownloadingWord ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />} Unduh Word</button>
                       </div>
                     )}
                     {!isReadOnly && activeId && (
                       <div className="flex flex-wrap justify-end gap-2">
                         <button type="button" disabled={!activeId || isDirty} onClick={handlePrint} title={isDirty ? "Simpan perubahan sebelum mencetak" : "Cetak dokumen"} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"><Printer size={16} /> Cetak</button>
                         <button type="button" disabled={!activeId || isDirty} onClick={handleDownloadPdf} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh PDF"} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16} /> Unduh PDF</button>
+                        <button type="button" disabled={!activeId || isDirty || isDownloadingWord} onClick={handleDownloadWord} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh Word"} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">{isDownloadingWord ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />} Unduh Word</button>
                       </div>
                     )}
                   </form>
@@ -650,13 +762,14 @@ export default function SerahTerimaPasienModal({ onClose }) {
         </section>
       </div>
 
-      <PrintForm form={recordToPrint || form} />
+      <PrintForm form={form} />
       <style jsx global>{`
         #serah-terima-print-root {
           display: none;
+          box-sizing: border-box;
           color: #111;
           font-family: "Times New Roman", serif;
-          font-size: 7pt;
+          font-size: 8.5pt;
           line-height: 1.15;
           background: #fff;
         }
@@ -704,11 +817,11 @@ export default function SerahTerimaPasienModal({ onClose }) {
           text-align: center;
         }
         .print-hospital b {
-          font-size: 8pt;
+          font-size: 9.5pt;
         }
         .print-hospital small {
           margin-top: 0.5mm;
-          font-size: 5.5pt;
+          font-size: 6pt;
           line-height: 1.05;
         }
         .print-identities {
@@ -717,7 +830,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
           justify-content: center;
           gap: 0.4mm;
           padding: 0.8mm 1.2mm;
-          font-size: 6.2pt;
+          font-size: 7pt;
         }
         .print-identities > div {
           display: flex;
@@ -725,6 +838,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
           gap: 1mm;
           min-height: 3.5mm;
           white-space: nowrap;
+          min-width: 0;
         }
         .print-identities > div > b {
           min-width: 13mm;
@@ -732,6 +846,17 @@ export default function SerahTerimaPasienModal({ onClose }) {
         }
         .print-identities .print-value {
           min-width: 5mm;
+        }
+        .print-address-row {
+          align-items: flex-start !important;
+          white-space: normal !important;
+        }
+        .print-identities .print-address-value {
+          min-width: 0;
+          max-width: calc(100% - 14mm);
+          white-space: normal;
+          overflow-wrap: anywhere;
+          line-height: 1.15;
         }
         .print-sex {
           display: inline-flex;
@@ -741,11 +866,19 @@ export default function SerahTerimaPasienModal({ onClose }) {
         .print-value {
           display: inline-block;
           min-width: 12mm;
-          min-height: 2.6mm;
+          min-height: 3.5mm;
           flex: 1 1 auto;
-          border-bottom: 0.35pt dotted #555;
+          box-sizing: border-box;
+          padding-bottom: 0.6mm;
+          background-image: repeating-linear-gradient(to right, #555 0 0.25mm, transparent 0.25mm 1mm);
+          background-repeat: repeat-x;
+          background-position: left bottom;
+          background-size: auto 0.25mm;
           vertical-align: bottom;
           overflow-wrap: anywhere;
+        }
+        .print-value-filled {
+          background-image: none;
         }
         .print-field-row {
           display: flex;
@@ -759,13 +892,13 @@ export default function SerahTerimaPasienModal({ onClose }) {
         .print-title {
           padding: 0.8mm !important;
           text-align: center;
-          font-size: 8pt;
+          font-size: 9pt;
           font-weight: bold !important;
         }
         .print-section-title {
           padding: 0.8mm 1.5mm !important;
           text-align: left;
-          font-size: 7pt;
+          font-size: 8pt;
           font-weight: normal !important;
         }
         .print-check {
@@ -776,7 +909,7 @@ export default function SerahTerimaPasienModal({ onClose }) {
           place-items: center;
           border: 0.55pt solid #222;
           font-family: Arial, sans-serif;
-          font-size: 5pt;
+          font-size: 6pt;
           line-height: 1;
           vertical-align: -0.3mm;
         }
@@ -854,6 +987,10 @@ export default function SerahTerimaPasienModal({ onClose }) {
             size: A4 portrait;
             margin: 8mm 9mm;
           }
+          html,
+          body {
+            margin: 0 !important;
+          }
           body * {
             visibility: hidden !important;
           }
@@ -867,9 +1004,10 @@ export default function SerahTerimaPasienModal({ onClose }) {
             left: 0 !important;
             display: block !important;
             width: 190mm !important;
+            box-sizing: border-box !important;
           }
-          .print-form-table,
           .print-form-table tr,
+          .print-form-table,
           .print-signature-row,
           .print-notes-cell {
             break-inside: avoid;

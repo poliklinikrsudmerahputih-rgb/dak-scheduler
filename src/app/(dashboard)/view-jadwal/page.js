@@ -422,7 +422,7 @@ const DogGreetingBubble = () => {
 };
 
 const FloatingDogCompanion = () => (
-  <div className="pointer-events-none fixed bottom-36 left-4 z-[10010] flex items-end gap-2 sm:bottom-6 sm:left-6">
+  <div className="pointer-events-none fixed bottom-36 left-4 z-[10010] hidden items-end gap-2 sm:bottom-6 sm:left-6 sm:flex">
     <DogCompanion />
     <DogGreetingBubble />
   </div>
@@ -2454,7 +2454,7 @@ export default function ViewJadwalPublic() {
 
       <FloatingDogCompanion />
 
-      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-[10020] flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
+      <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-[10020] flex flex-col items-end gap-2 sm:bottom-6 sm:right-6 sm:gap-3">
         {isQuickServicesOpen && (
           <section
             id="quick-services-panel"
@@ -2728,7 +2728,7 @@ export default function ViewJadwalPublic() {
           aria-label={isQuickServicesOpen ? "Tutup widget informasi" : "Buka widget informasi poliklinik"}
           aria-expanded={isQuickServicesOpen}
           aria-controls={isQuickServicesOpen ? "quick-services-panel" : undefined}
-          className="group relative flex min-h-0 w-28 flex-col items-center gap-0 rounded-2xl bg-transparent p-0 text-slate-800 drop-shadow-[0_2px_3px_rgba(255,255,255,0.9)] transition-transform duration-300 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 sm:w-32"
+          className="group relative flex h-14 w-14 min-h-0 flex-col items-center justify-center gap-0 rounded-full bg-white/90 p-0 text-slate-800 shadow-lg drop-shadow-[0_2px_3px_rgba(255,255,255,0.9)] transition-transform duration-300 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 sm:h-auto sm:w-32 sm:rounded-2xl sm:bg-transparent sm:shadow-none"
           suppressHydrationWarning={true}
         >
           {catWidgetNotificationCount > 0 && (
@@ -2744,9 +2744,9 @@ export default function ViewJadwalPublic() {
             autoplay
             loop
             aria-hidden="true"
-            className="h-20 w-20 sm:h-24 sm:w-24"
+            className="h-12 w-12 sm:h-24 sm:w-24"
           />
-          <span className="pb-1 text-xs font-extrabold tracking-wide text-slate-900">
+          <span className="hidden pb-1 text-xs font-extrabold tracking-wide text-slate-900 sm:block">
             {isQuickServicesOpen ? "Tutup info" : "Info poliklinik"}
           </span>
         </button>

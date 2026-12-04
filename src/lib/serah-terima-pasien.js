@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { parseSessionValue } from "@/lib/session";
+import { getVerifiedSession } from "@/lib/verified-session";
 
 const textLimits = {
   no_rm: 80,
@@ -52,13 +53,13 @@ const digitalSignatureRoles = [
     nameField: "nama_perawat",
     signatureField: "ttd_perawat",
     confirmationField: "konfirmasi_perawat",
-    roleName: "perawat yang menyerahkan",
+    roleName: "petugas yang menyerahkan",
   },
   {
     nameField: "nama_perawat_penerima",
     signatureField: "ttd_perawat_penerima",
     confirmationField: "konfirmasi_perawat_penerima",
-    roleName: "perawat yang menerima",
+    roleName: "petugas yang menerima",
   },
 ];
 
@@ -77,6 +78,21 @@ export async function getSerahTerimaSession() {
   if (!ruangan) return null;
 
   return {
+    ruangan,
+    nama: String(session?.nama || session?.username || "").trim(),
+  };
+}
+
+export async function getSerahTerimaUserSession() {
+  const session = await getVerifiedSession();
+  const id = Number(session?.id);
+  const ruangan = typeof session?.ruangan === "string"
+    ? session.ruangan.trim().toUpperCase()
+    : "";
+  if (!Number.isSafeInteger(id) || id <= 0 || !ruangan) return null;
+
+  return {
+    id,
     ruangan,
     nama: String(session?.nama || session?.username || "").trim(),
   };

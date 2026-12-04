@@ -1,5 +1,6 @@
 import { turso } from "@/lib/turso"; 
 import { NextResponse } from "next/server";
+import { setSessionSignatureCookie } from "@/lib/verified-session";
 import bcrypt from "bcrypt"; 
 
 // Memaksa Next.js agar selalu memproses login secara dinamis
@@ -69,6 +70,7 @@ export async function POST(req) {
       path: "/",
       sameSite: "lax"
     });
+    setSessionSignatureCookie(response, sessionData);
 
     return response;
 

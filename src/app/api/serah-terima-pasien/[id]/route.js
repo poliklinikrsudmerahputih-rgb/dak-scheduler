@@ -5,6 +5,7 @@ import {
   parseSerahTerimaId,
   validateSerahTerimaForm,
 } from "@/lib/serah-terima-pasien";
+import { createPasienIdentityUpsertQuery } from "@/lib/pasien-identitas";
 
 export const dynamic = "force-dynamic";
 
@@ -29,21 +30,28 @@ export async function PUT(request, { params }) {
     }
 
     const form = validated.value;
-    const result = await turso.execute({
-      sql: `UPDATE serah_terima_pasien
-            SET no_rm = ?, nama_pasien = ?, tanggal_serah_terima = ?,
-                data_json = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND UPPER(TRIM(ruangan)) = ?`,
-      args: [
-        form.no_rm,
-        form.nama_pasien,
-        form.tanggal,
-        JSON.stringify(form),
-        session.nama || null,
-        id,
-        session.ruangan,
-      ],
-    });
+    const results = await turso.batch([
+      {
+        sql: `UPDATE serah_terima_pasien
+              SET no_rm = ?, nama_pasien = ?, tanggal_serah_terima = ?,
+                  data_json = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ? AND UPPER(TRIM(ruangan)) = ?`,
+        args: [
+          form.no_rm,
+          form.nama_pasien,
+          form.tanggal,
+          JSON.stringify(form),
+          session.nama || null,
+          id,
+          session.ruangan,
+        ],
+      },
+      createPasienIdentityUpsertQuery(
+        { ruangan: session.ruangan, ...form },
+        { type: "handover", id }
+      ),
+    ], "write");
+    const result = results[0];
     if (!result.rowsAffected) {
       return NextResponse.json({ error: "Dokumen tidak ditemukan di ruangan Anda." }, { status: 404 });
     }

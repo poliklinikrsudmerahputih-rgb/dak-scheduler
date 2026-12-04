@@ -17,6 +17,13 @@ export async function POST() {
       path: "/", // Pastikan path-nya root agar terhapus di semua folder
       sameSite: "lax" // Menjaga kompatibilitas navigasi browser
     });
+    response.cookies.set("session_dak_pro_sig", "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      expires: new Date(0),
+      path: "/",
+      sameSite: "lax",
+    });
 
     return response;
   } catch (error) {

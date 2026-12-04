@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { turso } from "@/lib/turso";
 import { validateSerahTerimaForm } from "@/lib/serah-terima-pasien";
+import { createPasienIdentityUpsertQuery } from "@/lib/pasien-identitas";
 
 export const dynamic = "force-dynamic";
 
@@ -74,24 +75,27 @@ export async function POST(request) {
       return NextResponse.json({ error: "Pilih ruangan arsip yang terdaftar." }, { status: 400 });
     }
 
-    const result = await turso.execute({
-      sql: `INSERT INTO serah_terima_pasien
-              (ruangan, no_rm, nama_pasien, tanggal_serah_terima, data_json, created_by)
-            VALUES (?, ?, ?, ?, ?, ?)`,
-      args: [
-        ruangan,
-        form.no_rm,
-        form.nama_pasien,
-        form.tanggal,
-        JSON.stringify(form),
-        "Form publik",
-      ],
-    });
+    const results = await turso.batch([
+      {
+        sql: `INSERT INTO serah_terima_pasien
+                (ruangan, no_rm, nama_pasien, tanggal_serah_terima, data_json, created_by)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [
+          ruangan,
+          form.no_rm,
+          form.nama_pasien,
+          form.tanggal,
+          JSON.stringify(form),
+          "Form publik",
+        ],
+      },
+      createPasienIdentityUpsertQuery({ ruangan, ...form }),
+    ], "write");
 
     return NextResponse.json({
       success: true,
       data: {
-        id: Number(result.lastInsertRowid),
+        id: Number(results[0].lastInsertRowid),
         no_rm: form.no_rm,
         nama_pasien: form.nama_pasien,
         tanggal_serah_terima: form.tanggal,

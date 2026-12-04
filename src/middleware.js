@@ -21,6 +21,7 @@ export default function middleware(request) {
     pathname === "/tiang-lampu.png" ||
     pathname === "/view-jadwal" ||
     pathname === "/serah-terima-pasien" ||
+    pathname === "/skrining-pasien-rajal" ||
     pathname === "/laporan-eksekutif" ||
     pathname === "/laporan-rawat-jalan" ||
     pathname.startsWith("/shared");

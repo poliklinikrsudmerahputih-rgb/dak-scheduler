@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { 
   Users, Stethoscope, Calendar, PlaneTakeoff, Timer, Sparkles,
-  LayoutDashboard, Menu, X, Code, Cpu, LogOut, BrainCircuit, ChevronRight, ShieldCheck, FileSpreadsheet, ChartColumnIncreasing, Boxes, ClipboardCheck
+  LayoutDashboard, Menu, X, Code, Cpu, LogOut, BrainCircuit, ChevronRight, ShieldCheck, FileSpreadsheet, ChartColumnIncreasing, Boxes, ClipboardCheck, ClipboardList, FileText
 } from "lucide-react";
 
 export default function DashboardLayout({ children }) {
@@ -46,6 +46,13 @@ export default function DashboardLayout({ children }) {
         { name: "Metmor (Meeting Morning)", icon: <ClipboardCheck size={19}/>, href: "/metmor" },
         { name: "Cuti SDM", icon: <PlaneTakeoff size={19}/>, href: "/cuti-sdm" },
         { name: "Cuti Dokter", icon: <PlaneTakeoff size={19}/>, href: "/cuti-dokter" },
+      ],
+    },
+    {
+      title: "Pelayanan pasien",
+      items: [
+        { name: "Skrining Pasien Rawat Jalan", icon: <ClipboardList size={19}/>, href: "/skrining-pasien-rajal" },
+        { name: "Serah Terima Pasien Antar Unit", icon: <FileText size={19}/>, href: "/serah-terima-pasien" },
       ],
     },
     {

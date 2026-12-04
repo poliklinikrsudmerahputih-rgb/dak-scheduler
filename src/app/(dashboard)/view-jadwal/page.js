@@ -9,7 +9,9 @@ import { format, parseISO } from "date-fns";
 import { id } from "date-fns/locale";
 import { daftarKlinikSop } from "@/lib/sop-constants";
 import { createAsistenPenggantiWhatsAppUrl } from "@/lib/asisten-pengganti-whatsapp";
+import { createSerahTerimaPrefill } from "@/lib/skrining-handover";
 import SerahTerimaPasienModal from "@/components/SerahTerimaPasienModal";
+import SkriningPasienRajalModal from "@/components/SkriningPasienRajalModal";
 import {
   applyImutSampleLimits,
   getMonthlyImutSampleCount,
@@ -1382,8 +1384,15 @@ export default function ViewJadwalPublic() {
   const [isModalSopOpen, setIsModalSopOpen] = useState(false);
   const [isModalSarprasOpen, setIsModalSarprasOpen] = useState(false);
   const [isSerahTerimaOpen, setIsSerahTerimaOpen] = useState(false);
+  const [isSkriningOpen, setIsSkriningOpen] = useState(false);
+  const [skriningPublicMode, setSkriningPublicMode] = useState(true);
+  const [serahTerimaPublicMode, setSerahTerimaPublicMode] = useState(true);
+  const [handoverInitialData, setHandoverInitialData] = useState(null);
+  const [handoverArchiveRoom, setHandoverArchiveRoom] = useState("");
+  const [handoverScreening, setHandoverScreening] = useState(null);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("openSerahTerima") === "1") {
+      setSerahTerimaPublicMode(true);
       setIsSerahTerimaOpen(true);
     }
   }, []);
@@ -1957,7 +1966,34 @@ export default function ViewJadwalPublic() {
           }}
         />
       )}
-      {isSerahTerimaOpen && <SerahTerimaPasienModal onClose={() => setIsSerahTerimaOpen(false)} />}
+      {isSkriningOpen && (
+        <SkriningPasienRajalModal
+          publicMode={skriningPublicMode}
+          onClose={() => setIsSkriningOpen(false)}
+          onOpenSerahTerima={(screening, room) => {
+            setHandoverInitialData(createSerahTerimaPrefill(screening));
+            setHandoverArchiveRoom(room);
+            setHandoverScreening(screening);
+            setSerahTerimaPublicMode(skriningPublicMode);
+            setIsSkriningOpen(false);
+            setIsSerahTerimaOpen(true);
+          }}
+        />
+      )}
+      {isSerahTerimaOpen && (
+        <SerahTerimaPasienModal
+          publicMode={serahTerimaPublicMode}
+          initialData={handoverInitialData}
+          initialArchiveRoom={handoverArchiveRoom}
+          attachedScreening={handoverScreening}
+          onClose={() => {
+            setIsSerahTerimaOpen(false);
+            setHandoverInitialData(null);
+            setHandoverArchiveRoom("");
+            setHandoverScreening(null);
+          }}
+        />
+      )}
       {modalRiwayatOpen && <ModalRiwayatImut modal={modalRiwayatOpen} onClose={() => setModalRiwayatOpen(null)} />}
       {imutSaveNotice && (
         <div
@@ -2701,6 +2737,20 @@ export default function ViewJadwalPublic() {
                   >
                     <FileText size={19} className="text-emerald-700" />
                     <span className="text-xs font-bold text-slate-800">Serah Terima Pasien</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkriningPublicMode(true);
+                      setIsQuickServicesOpen(false);
+                      setIsSkriningOpen(true);
+                    }}
+                    aria-haspopup="dialog"
+                    aria-expanded={isSkriningOpen}
+                    className="flex min-h-[5.25rem] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-teal-300 hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  >
+                    <ClipboardList size={19} className="text-teal-700" />
+                    <span className="text-xs font-bold text-slate-800">Skrining Pasien Rajal</span>
                   </button>
                   <button
                     type="button"

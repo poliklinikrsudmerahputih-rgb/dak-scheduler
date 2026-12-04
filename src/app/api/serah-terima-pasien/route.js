@@ -5,6 +5,7 @@ import {
   parseSerahTerimaRow,
   validateSerahTerimaForm,
 } from "@/lib/serah-terima-pasien";
+import { createPasienIdentityUpsertQuery } from "@/lib/pasien-identitas";
 
 export const dynamic = "force-dynamic";
 
@@ -53,24 +54,27 @@ export async function POST(request) {
     }
 
     const form = validated.value;
-    const result = await turso.execute({
-      sql: `INSERT INTO serah_terima_pasien
-              (ruangan, no_rm, nama_pasien, tanggal_serah_terima, data_json, created_by)
-            VALUES (?, ?, ?, ?, ?, ?)`,
-      args: [
-        session.ruangan,
-        form.no_rm,
-        form.nama_pasien,
-        form.tanggal,
-        JSON.stringify(form),
-        session.nama || null,
-      ],
-    });
+    const results = await turso.batch([
+      {
+        sql: `INSERT INTO serah_terima_pasien
+                (ruangan, no_rm, nama_pasien, tanggal_serah_terima, data_json, created_by)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [
+          session.ruangan,
+          form.no_rm,
+          form.nama_pasien,
+          form.tanggal,
+          JSON.stringify(form),
+          session.nama || null,
+        ],
+      },
+      createPasienIdentityUpsertQuery({ ruangan: session.ruangan, ...form }),
+    ], "write");
 
     return NextResponse.json({
       success: true,
       data: {
-        id: Number(result.lastInsertRowid),
+        id: Number(results[0].lastInsertRowid),
         no_rm: form.no_rm,
         nama_pasien: form.nama_pasien,
         tanggal_serah_terima: form.tanggal,

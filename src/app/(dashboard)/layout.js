@@ -53,6 +53,7 @@ export default function DashboardLayout({ children }) {
       items: [
         { name: "Skrining Pasien Rawat Jalan", icon: <ClipboardList size={19}/>, href: "/skrining-pasien-rajal" },
         { name: "Serah Terima Pasien Antar Unit", icon: <FileText size={19}/>, href: "/serah-terima-pasien" },
+        { name: "Hasil Input & Capaian IMUT", icon: <ChartColumnIncreasing size={19}/>, href: "/laporan-imut" },
       ],
     },
     {

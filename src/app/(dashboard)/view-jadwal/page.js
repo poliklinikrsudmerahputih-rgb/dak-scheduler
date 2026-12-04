@@ -2694,7 +2694,7 @@ export default function ViewJadwalPublic() {
                     suppressHydrationWarning={true}
                   >
                     <PieChart size={19} className="text-emerald-700" />
-                    <span className="text-xs font-bold text-slate-800">Capaian Mutu</span>
+                    <span className="text-xs font-bold text-slate-800">Capaian Mutu Ringkas</span>
                   </button>
                   <button
                     type="button"

@@ -12,6 +12,7 @@ import { createAsistenPenggantiWhatsAppUrl } from "@/lib/asisten-pengganti-whats
 import { createSerahTerimaPrefill } from "@/lib/skrining-handover";
 import SerahTerimaPasienModal from "@/components/SerahTerimaPasienModal";
 import SkriningPasienRajalModal from "@/components/SkriningPasienRajalModal";
+import ImutManualGroupSummary from "@/components/ImutManualGroupSummary";
 import {
   applyImutSampleLimits,
   getMonthlyImutSampleCount,
@@ -1427,10 +1428,23 @@ export default function ViewJadwalPublic() {
     tanggal_hari_ini: tanggalLaporanImut,
     ruangan: ruanganShare || "POLIKLINIK"
   });
+  const manualImutParams = new URLSearchParams({
+    bulan: String(Number(tanggalLaporanImut.slice(5, 7))),
+    tahun: String(Number(tanggalLaporanImut.slice(0, 4)))
+  });
   const { data: dataImut, error: errorImut, isLoading: loadingImut, mutate: mutateImut } = useSWR(
     isModalImutOpen ? `/api/analisis-imut?${imutParams}` : null,
     fetchJSONWithTimeout,
     { revalidateOnFocus: true, refreshInterval: 60000, dedupingInterval: 60000 }
+  );
+  const {
+    data: dataImutManual,
+    error: errorImutManual,
+    isLoading: loadingImutManual
+  } = useSWR(
+    isModalImutOpen ? `/api/imut-manual?${manualImutParams}` : null,
+    fetchJSONWithTimeout,
+    { revalidateOnFocus: true, refreshInterval: 60000, dedupingInterval: 30000 }
   );
   const {
     data: dataImutQuota,
@@ -1445,6 +1459,8 @@ export default function ViewJadwalPublic() {
   const quotaDataReady = Boolean(dataImutQuota && !errorImutQuota && !loadingImutQuota);
   const totalKunjunganImut = (Array.isArray(dataImut?.rekap) ? dataImut.rekap : [])
     .reduce((total, row) => total + (Number(row.kunjungan) || 0), 0);
+  const totalWaktuTungguNumerator = (Array.isArray(dataImut?.rekap) ? dataImut.rekap : [])
+    .reduce((total, row) => total + (Number(row.totalWaktuTunggu) || 0), 0);
   const indikatorMutuDisplayed = applyImutSampleLimits(
     Array.isArray(dataImut?.indikatorMutu) ? dataImut.indikatorMutu : [],
     Array.isArray(dataImut?.rekap) ? dataImut.rekap : []
@@ -2058,12 +2074,13 @@ export default function ViewJadwalPublic() {
             )}
             {dataImut && (
               <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                <table className="w-full min-w-[760px] border-collapse text-left text-sm">
                   <thead className="bg-slate-100 text-[10px] uppercase tracking-wide text-slate-600">
                     <tr>
                       <th scope="col" className="border-b border-slate-200 px-4 py-3">No</th>
                       <th scope="col" className="border-b border-slate-200 px-4 py-3">Indikator Mutu</th>
                       <th scope="col" className="border-b border-slate-200 px-4 py-3">Target</th>
+                      <th scope="col" className="border-b border-slate-200 px-4 py-3">Numerator Waktu Tunggu (menit)</th>
                       <th scope="col" className="border-b border-slate-200 px-4 py-3">Capaian (%)</th>
                       <th scope="col" className="border-b border-slate-200 px-4 py-3">Status</th>
                     </tr>
@@ -2077,6 +2094,11 @@ export default function ViewJadwalPublic() {
                           <td className="border-b border-slate-100 px-4 py-3 text-slate-700">{index + 1}</td>
                           <th scope="row" className="border-b border-slate-100 px-4 py-3 font-bold text-slate-800">{indikator.nama}</th>
                           <td className="border-b border-slate-100 px-4 py-3 text-slate-700">{Number(indikator.target).toLocaleString("id-ID")}%</td>
+                          <td className="border-b border-slate-100 px-4 py-3 text-slate-700">
+                            {indikator.key === "waktuTungguRawatJalan" && Number(indikator.denominator) > 0
+                              ? `${totalWaktuTungguNumerator.toLocaleString("id-ID")} menit`
+                              : "—"}
+                          </td>
                           <td className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-700">
                             {hasSamples ? `${Number(indikator.capaian).toLocaleString("id-ID", { maximumFractionDigits: 1 })}%` : "—"}
                           </td>
@@ -2090,7 +2112,7 @@ export default function ViewJadwalPublic() {
                     })}
                     {indikatorMutuDisplayed.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">
+                        <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">
                           Belum ada data indikator mutu pada periode ini.
                         </td>
                       </tr>
@@ -2148,8 +2170,38 @@ export default function ViewJadwalPublic() {
                 </div>
               </section>
             )}
+            <section aria-labelledby="imut-manual-widget-title" className="mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
+                <div>
+                  <h3 id="imut-manual-widget-title" className="text-sm font-black text-slate-900">Ringkasan Capaian SPM · INM · IMP</h3>
+                  <p className="mt-1 text-[10px] text-slate-500">Indikator tambahan · {format(parseISO(`${tanggalLaporanImut.slice(0, 7)}-01`), "MMMM yyyy", { locale: id })}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.location.assign(`/laporan-imut?tab=manual&bulan=${encodeURIComponent(tanggalLaporanImut.slice(0, 7))}`)}
+                  className="inline-flex min-h-9 items-center rounded-lg bg-teal-800 px-3 text-xs font-bold text-white hover:bg-teal-900"
+                >
+                  Input IMUT Manual
+                </button>
+              </div>
+              {errorImutManual ? (
+                <p role="alert" className="p-4 text-xs text-red-700">{errorImutManual.message || "Gagal memuat capaian IMUT manual."}</p>
+              ) : loadingImutManual ? (
+                <p className="p-4 text-xs text-slate-500">Memuat capaian IMUT manual...</p>
+              ) : Array.isArray(dataImutManual?.data) ? (
+                <div className="p-3 sm:p-4">
+                  <ImutManualGroupSummary
+                    entries={dataImutManual.data}
+                    automaticIndicators={indikatorMutuDisplayed}
+                    rekap={dataImut?.rekap || []}
+                  />
+                </div>
+              ) : (
+                <p className="p-4 text-xs text-slate-500">Belum ada capaian IMUT manual pada bulan ini.</p>
+              )}
+            </section>
             <p className="mt-4 text-[10px] leading-4 text-slate-500">
-              Capaian ditampilkan dari rekap sampling indikator mutu bulan berjalan. Data diperbarui otomatis setiap menit.
+              Indikator SPM, INM, dan IMP ditampilkan terpisah. Nilai Agustus 2026 yang belum disimpan ditandai sebagai referensi Excel.
             </p>
           </section>
         </div>

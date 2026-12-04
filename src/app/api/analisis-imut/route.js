@@ -402,6 +402,7 @@ export async function GET(request) {
         kunjungan: visitsByClinic.get(clinicKey) || 0,
         ...counts,
         indikatorMutu: buildImutIndicators(counts),
+        totalWaktuTunggu: totalWait,
         rataRataWaktuTunggu: sampleCount ? Math.round(totalWait / sampleCount) : null
       };
     });

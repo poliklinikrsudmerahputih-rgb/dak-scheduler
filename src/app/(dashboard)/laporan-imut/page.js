@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import useSWR from "swr";
 import Link from "next/link";
 import {
@@ -28,6 +28,8 @@ import {
   downloadImutValidationPdf,
   downloadImutValidationWord
 } from "@/lib/exportImutValidation.mjs";
+import ImutManualInputPanel from "@/components/ImutManualInputPanel";
+import ImutManualGroupSummary from "@/components/ImutManualGroupSummary";
 
 const numberFormat = new Intl.NumberFormat("id-ID");
 const percentFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
@@ -574,6 +576,7 @@ function ValidationPanel() {
 }
 
 export default function LaporanImutPage() {
+  const [, startTransition] = useTransition();
   const [today] = useState(getTodayJakarta);
   const [activeTab, setActiveTab] = useState("laporan");
   const [periodType, setPeriodType] = useState("bulanan");
@@ -583,6 +586,25 @@ export default function LaporanImutPage() {
     Math.ceil(Number(today.slice(5, 7)) / 3)
   );
   const [selectedYear, setSelectedYear] = useState(Number(today.slice(0, 4)));
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "manual") {
+      const month = params.get("bulan");
+      const monthMatch = month?.match(/^(\d{4})-(\d{2})$/);
+      startTransition(() => {
+        setActiveTab("manual");
+        if (
+          monthMatch
+          && Number(monthMatch[1]) >= 2000
+          && Number(monthMatch[2]) >= 1
+          && Number(monthMatch[2]) <= 12
+        ) {
+          setSelectedMonth(month);
+        }
+      });
+    }
+  }, [startTransition]);
 
   const reportUrl = useMemo(() => {
     const params = new URLSearchParams({
@@ -616,8 +638,22 @@ export default function LaporanImutPage() {
     refreshInterval: 60000,
     dedupingInterval: 30000
   });
+  const manualReportMonth = periodType === "bulanan" ? selectedMonth : today.slice(0, 7);
+  const [manualYear, manualMonthNumber] = manualReportMonth.split("-");
+  const {
+    data: manualReport,
+    error: manualReportError,
+    isLoading: manualReportLoading
+  } = useSWR(
+    activeTab === "laporan"
+      ? `/api/imut-manual?bulan=${encodeURIComponent(manualMonthNumber)}&tahun=${encodeURIComponent(manualYear)}`
+      : null,
+    fetchImutReport,
+    { revalidateOnFocus: true, dedupingInterval: 30000 }
+  );
 
   const rekap = Array.isArray(data?.rekap) ? data.rekap : [];
+  const manualEntries = Array.isArray(manualReport?.data) ? manualReport.data : [];
   const indicators = applyImutSampleLimits(
     Array.isArray(data?.indikatorMutu) ? data.indikatorMutu : [],
     rekap
@@ -663,7 +699,8 @@ export default function LaporanImutPage() {
       <nav aria-label="Submenu hasil IMUT" role="tablist" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
         {[
           { id: "laporan", label: "Hasil Input & Capaian Mutu" },
-          { id: "validasi", label: "Validasi Karu / Koordinator" }
+          { id: "validasi", label: "Validasi Karu / Koordinator" },
+          { id: "manual", label: "Input IMUT Manual" }
         ].map((tab) => (
           <button
             key={tab.id}
@@ -760,6 +797,8 @@ export default function LaporanImutPage() {
 
       {activeTab === "validasi" ? (
         <ValidationPanel />
+      ) : activeTab === "manual" ? (
+        <ImutManualInputPanel initialMonth={selectedMonth} />
       ) : (
       <>
       {error && (
@@ -812,6 +851,37 @@ export default function LaporanImutPage() {
                 Target validasi: {numberFormat.format(IMUT_REPORT_TARGETS.targetValidasi)} sampel
               </p>
             </div>
+          </section>
+
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
+              <div>
+                <h2 className="text-base font-black text-slate-900">Capaian SPM, INM &amp; IMP</h2>
+                <p className="mt-1 text-xs text-slate-500">Capaian per kelompok indikator · periode {manualReportMonth}.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab("manual")}
+                className="inline-flex min-h-9 items-center rounded-lg bg-teal-800 px-3 text-xs font-bold text-white hover:bg-teal-900"
+              >
+                Input IMUT Manual
+              </button>
+            </div>
+            {manualReportError ? (
+              <p role="alert" className="p-4 text-sm text-red-700">{manualReportError.message || "Gagal memuat capaian IMUT manual."}</p>
+            ) : manualReportLoading ? (
+              <p className="p-4 text-sm text-slate-500">Memuat capaian IMUT manual...</p>
+            ) : manualEntries.length ? (
+              <div className="p-3 sm:p-4">
+                <ImutManualGroupSummary
+                  entries={manualEntries}
+                  automaticIndicators={periodType === "bulanan" ? indicators : []}
+                  rekap={periodType === "bulanan" ? rekap : []}
+                />
+              </div>
+            ) : (
+              <p className="p-6 text-center text-sm text-slate-500">Belum ada capaian IMUT manual pada periode ini.</p>
+            )}
           </section>
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">

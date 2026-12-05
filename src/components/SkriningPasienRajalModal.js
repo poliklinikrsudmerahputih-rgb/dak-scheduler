@@ -31,6 +31,12 @@ const categoryColors = {
   KUNING: "#ffff00",
   HIJAU: "#8bcf45",
 };
+const printColorStyle = {
+  printColorAdjust: "exact",
+  WebkitPrintColorAdjust: "exact",
+};
+const maxScreeningPdfSize = 5_000_000;
+const pdfImageQualities = [0.82, 0.68, 0.54, 0.4, 0.3];
 
 const todayLocal = () => {
   const date = new Date();
@@ -87,7 +93,7 @@ export function ScreeningPrintContent({ form }) {
   );
 
   return (
-    <div className="skrining-print-content" style={{ width: "280mm", color: "#111", background: "#fff", padding: "1mm", boxSizing: "border-box" }}>
+    <div className="skrining-print-content" style={{ width: "280mm", color: "#111", background: "#fff", padding: "1mm", boxSizing: "border-box", ...printColorStyle }}>
       <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed", ...bodyText }}>
         <colgroup><col style={{ width: "50%" }} /><col style={{ width: "50%" }} /></colgroup>
         <tbody>
@@ -111,7 +117,7 @@ export function ScreeningPrintContent({ form }) {
             </td>
           </tr>
           <tr>
-            <th style={{ ...border, height: 35, textAlign: "center", fontSize: "12pt", background: "#d9d9d9" }}>
+            <th style={{ ...border, height: 35, textAlign: "center", fontSize: "12pt", background: "#d9d9d9", ...printColorStyle }}>
               CHECKLIST SKRINING PASIEN RAWAT JALAN
             </th>
           </tr>
@@ -134,7 +140,7 @@ export function ScreeningPrintContent({ form }) {
           <tr>
             <th style={{ ...border, textAlign: "center", verticalAlign: "middle" }}>KATEGORI</th>
             {skriningCategories.map(category => (
-              <th key={category} style={{ ...border, height: 38, textAlign: "center", verticalAlign: "middle", background: categoryColors[category], fontSize: "12pt" }}>
+              <th key={category} style={{ ...border, height: 38, textAlign: "center", verticalAlign: "middle", backgroundColor: categoryColors[category], fontSize: "12pt", ...printColorStyle }}>
                 {category}
               </th>
             ))}
@@ -563,7 +569,7 @@ export default function SkriningPasienRajalModal({
         .map(rule => rule.cssText)
         .join("\n");
       printWindow.document.open();
-      printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Checklist Skrining Pasien Rawat Jalan</title><style>${styles}@page{size:A4 landscape;margin:8mm}html,body{margin:0;padding:0;background:#fff}</style></head><body>${printCopy.outerHTML}</body></html>`);
+      printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Checklist Skrining Pasien Rawat Jalan</title><style>${styles}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}@page{size:A4 landscape;margin:8mm}html,body{margin:0;padding:0;background:#fff}</style></head><body>${printCopy.outerHTML}</body></html>`);
       printWindow.document.close();
       await Promise.all(Array.from(printWindow.document.images, image => {
         if (image.complete) return image.naturalWidth ? Promise.resolve() : Promise.reject(new Error("Logo rumah sakit gagal dimuat untuk cetak."));
@@ -592,7 +598,6 @@ export default function SkriningPasienRajalModal({
     }
     const previousStyle = printRoot.getAttribute("style");
     try {
-      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
       printRoot.style.setProperty("display", "block", "important");
       printRoot.style.setProperty("position", "fixed", "important");
       printRoot.style.setProperty("top", "0", "important");
@@ -600,26 +605,36 @@ export default function SkriningPasienRajalModal({
       printRoot.style.setProperty("z-index", "-1", "important");
       printRoot.style.setProperty("width", "280mm", "important");
       await Promise.all(Array.from(printRoot.querySelectorAll("img"), image => image.decode()));
-      const canvas = await html2canvas(printRoot, {
-        backgroundColor: "#ffffff",
-        scale: 3,
-        useCORS: true,
-        windowWidth: Math.ceil(printRoot.getBoundingClientRect().width),
-      });
-      if (!canvas.width || !canvas.height) throw new Error("Form tidak berhasil dirender. Silakan coba kembali.");
-
-      const margin = 7;
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const scale = Math.min((pageWidth - margin * 2) / canvas.width, (pageHeight - margin * 2) / canvas.height);
-      const width = canvas.width * scale;
-      const height = canvas.height * scale;
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
       const safeName = String(form.nama_pasien || activeId).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").slice(0, 60);
-      return {
-        blob: pdf.output("blob"),
-        filename: `skrining-pasien-rajal-${safeName}.pdf`,
-      };
+      const filename = `skrining-pasien-rajal-${safeName}.pdf`;
+      const margin = 7;
+      const windowWidth = Math.ceil(printRoot.getBoundingClientRect().width);
+
+      for (const renderScale of [2, 1.5, 1]) {
+        const canvas = await html2canvas(printRoot, {
+          backgroundColor: "#ffffff",
+          scale: renderScale,
+          useCORS: true,
+          windowWidth,
+        });
+        if (!canvas.width || !canvas.height) {
+          throw new Error("Form tidak berhasil dirender. Silakan coba kembali.");
+        }
+
+        for (const quality of pdfImageQualities) {
+          const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+          const pageWidth = pdf.internal.pageSize.getWidth();
+          const pageHeight = pdf.internal.pageSize.getHeight();
+          const scale = Math.min((pageWidth - margin * 2) / canvas.width, (pageHeight - margin * 2) / canvas.height);
+          const width = canvas.width * scale;
+          const height = canvas.height * scale;
+          pdf.addImage(canvas.toDataURL("image/jpeg", quality), "JPEG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
+          const blob = pdf.output("blob");
+          if (blob.size <= maxScreeningPdfSize) return { blob, filename };
+        }
+      }
+
+      throw new Error("PDF tidak dapat dikompresi hingga batas 5 MB. Coba unduh kembali.");
     } finally {
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
@@ -831,7 +846,7 @@ export default function SkriningPasienRajalModal({
                       <tr>
                         <th className="border border-slate-300 p-2 text-center font-black">KATEGORI</th>
                         {skriningCategories.map(category => (
-                          <th key={category} style={{ backgroundColor: categoryColors[category] }} className="border border-slate-300 p-2 text-center text-sm font-black">
+                          <th key={category} style={{ backgroundColor: categoryColors[category], ...printColorStyle }} className="border border-slate-300 p-2 text-center text-sm font-black">
                             <label className="inline-flex cursor-pointer items-center justify-center gap-1">
                               <input required type="radio" name="skrining-kategori" disabled={isReadOnly} checked={form.kategori === category} onChange={() => selectCategory(category)} className="accent-slate-900" />
                               {category}

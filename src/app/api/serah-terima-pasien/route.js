@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { turso } from "@/lib/turso";
+import { getArchiveReadSession } from "@/lib/archive-pin-access.mjs";
 import {
   getSerahTerimaSession,
   parseSerahTerimaRow,
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   try {
-    const session = await getSerahTerimaSession();
+    const session = await getArchiveReadSession("serah-terima");
     if (!session) return NextResponse.json({ error: "Sesi tidak valid." }, { status: 401 });
 
     const search = String(new URL(request.url).searchParams.get("search") || "").trim().slice(0, 100);

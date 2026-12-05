@@ -24,6 +24,9 @@ import {
   skriningSymptoms,
   shouldOpenSerahTerima,
 } from "@/lib/skrining-pasien-rajal-validation.mjs";
+import { renderFormImage } from "@/lib/renderFormImage";
+import ArchivePinSettings from "@/components/ArchivePinSettings";
+import ArchivePinUnlock from "@/components/ArchivePinUnlock";
 
 const categoryColors = {
   MERAH: "#ff0000",
@@ -49,13 +52,13 @@ const timeLocal = () => new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 }).format(new Date());
 
-const createEmptyForm = () => ({
+const createEmptyForm = (useCurrentDateTime = true) => ({
   no_rm: "",
   nama_pasien: "",
   jenis_kelamin: "",
   tanggal_lahir: "",
-  tanggal: todayLocal(),
-  jam: timeLocal(),
+  tanggal: useCurrentDateTime ? todayLocal() : "",
+  jam: useCurrentDateTime ? timeLocal() : "",
   kategori: "",
   gejala: Object.fromEntries(
     Object.values(skriningSymptoms).flatMap(options => options.map(([key]) => [key, false]))
@@ -201,22 +204,26 @@ export default function SkriningPasienRajalModal({
   onOpenSerahTerima,
   publicMode = false,
 }) {
-  const [form, setForm] = useState(createEmptyForm);
+  const [form, setForm] = useState(() => createEmptyForm(false));
   const [savedForm, setSavedForm] = useState(null);
   const [activeId, setActiveId] = useState(null);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
+  const [hasArchiveAccess, setHasArchiveAccess] = useState(false);
+  const [pendingArchiveExport, setPendingArchiveExport] = useState(null);
   const [archiveRooms, setArchiveRooms] = useState([]);
   const [archiveRoom, setArchiveRoom] = useState("");
+  const [archivePinRoom, setArchivePinRoom] = useState("");
   const [loadingRooms, setLoadingRooms] = useState(publicMode);
-  const [loadingRecords, setLoadingRecords] = useState(!publicMode);
+  const [loadingRecords, setLoadingRecords] = useState(true);
   const [isLookingUpIdentity, setIsLookingUpIdentity] = useState(false);
   const [isLoadingPetugasSignature, setIsLoadingPetugasSignature] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloadingWord, setIsDownloadingWord] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [archivePinRequired, setArchivePinRequired] = useState(false);
   const [whatsappShareUrl, setWhatsappShareUrl] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -225,15 +232,25 @@ export default function SkriningPasienRajalModal({
   const isDrawingSignatureRef = useRef(false);
 
   const selectedSymptoms = useMemo(() => getSymptomLabels(form), [form]);
+
+  useEffect(() => {
+    setForm(current => ({
+      ...current,
+      tanggal: current.tanggal || todayLocal(),
+      jam: current.jam || timeLocal(),
+    }));
+  }, []);
+
   const loadRecords = useCallback(async (searchTerm = "") => {
-    if (publicMode) return;
     setLoadingRecords(true);
     setError("");
     try {
       const response = await fetch(`/api/skrining-pasien-rajal?search=${encodeURIComponent(searchTerm)}`);
       const result = await response.json();
       if (response.status === 401) {
-        setAuthRequired(true);
+        if (!publicMode) setAuthRequired(true);
+        setArchivePinRequired(true);
+        setHasArchiveAccess(false);
         setRecords([]);
         return;
       }
@@ -241,8 +258,12 @@ export default function SkriningPasienRajalModal({
         throw new Error(result.error || "Gagal memuat arsip skrining pasien.");
       }
       setAuthRequired(false);
+      setArchivePinRequired(false);
+      setHasArchiveAccess(true);
       setRecords(Array.isArray(result.data) ? result.data : []);
     } catch (loadError) {
+      setArchivePinRequired(false);
+      setHasArchiveAccess(false);
       setError(loadError.message || "Gagal memuat arsip skrining pasien.");
     } finally {
       setLoadingRecords(false);
@@ -250,8 +271,8 @@ export default function SkriningPasienRajalModal({
   }, [publicMode]);
 
   useEffect(() => {
+    let cancelled = false;
     if (publicMode) {
-      let cancelled = false;
       fetch("/api/skrining-pasien-rajal/public")
         .then(async response => {
           const result = await response.json();
@@ -261,7 +282,12 @@ export default function SkriningPasienRajalModal({
           if (!cancelled) {
             const rooms = result.data.rooms.filter(room => typeof room === "string" && room.trim());
             setArchiveRooms(rooms);
-            if (rooms.length === 1) setArchiveRoom(rooms[0]);
+            if (rooms.length === 1) {
+              setArchiveRoom(rooms[0]);
+              setArchivePinRoom(rooms[0]);
+            } else {
+              setArchivePinRoom(current => rooms.includes(current) ? current : "");
+            }
           }
         })
         .catch(loadError => {
@@ -270,9 +296,9 @@ export default function SkriningPasienRajalModal({
         .finally(() => {
           if (!cancelled) setLoadingRooms(false);
         });
-      return () => { cancelled = true; };
     }
     void loadRecords();
+    return () => { cancelled = true; };
   }, [loadRecords, publicMode]);
 
   useEffect(() => {
@@ -509,7 +535,7 @@ export default function SkriningPasienRajalModal({
       setIsReadOnly(true);
       setIsDirty(false);
       setNotice("Checklist skrining berhasil disimpan.");
-      if (!publicMode) await loadRecords(search);
+      if (!publicMode || hasArchiveAccess) await loadRecords(search);
 
       if (isNewScreening && shouldOpenSerahTerima(saved.kategori)) {
         onOpenSerahTerima?.(saved, publicMode ? archiveRoom : "");
@@ -588,10 +614,7 @@ export default function SkriningPasienRajalModal({
     }
   };
 
-  const createPdfBlob = async () => {
-    if (!activeId || isDirty) {
-      throw new Error("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
-    }
+  const createPdfBlob = useCallback(async (exportForm, exportId) => {
     const printRoot = printRootRef.current;
     if (!printRoot) {
       throw new Error("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
@@ -605,7 +628,7 @@ export default function SkriningPasienRajalModal({
       printRoot.style.setProperty("z-index", "-1", "important");
       printRoot.style.setProperty("width", "280mm", "important");
       await Promise.all(Array.from(printRoot.querySelectorAll("img"), image => image.decode()));
-      const safeName = String(form.nama_pasien || activeId).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").slice(0, 60);
+      const safeName = String(exportForm.nama_pasien || exportId).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").slice(0, 60);
       const filename = `skrining-pasien-rajal-${safeName}.pdf`;
       const margin = 7;
       const windowWidth = Math.ceil(printRoot.getBoundingClientRect().width);
@@ -639,9 +662,31 @@ export default function SkriningPasienRajalModal({
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
     }
-  };
+  }, [printRootRef]);
 
-  const downloadPdfBlob = (blob, filename) => {
+  const createImageBlob = useCallback(async (exportForm, exportId, format) => {
+    const printRoot = printRootRef.current;
+    if (!printRoot) {
+      throw new Error("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
+    }
+    const previousStyle = printRoot.getAttribute("style");
+    try {
+      printRoot.style.setProperty("display", "block", "important");
+      printRoot.style.setProperty("position", "fixed", "important");
+      printRoot.style.setProperty("top", "0", "important");
+      printRoot.style.setProperty("left", "0", "important");
+      printRoot.style.setProperty("z-index", "-1", "important");
+      printRoot.style.setProperty("width", "280mm", "important");
+      const blob = await renderFormImage(printRoot, format);
+      const safeName = String(exportForm.nama_pasien || exportId).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").slice(0, 60);
+      return { blob, filename: `skrining-pasien-rajal-${safeName}.${format === "jpeg" ? "jpg" : "png"}` };
+    } finally {
+      if (previousStyle === null) printRoot.removeAttribute("style");
+      else printRoot.setAttribute("style", previousStyle);
+    }
+  }, [printRootRef]);
+
+  const downloadPdfBlob = useCallback((blob, filename) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -650,13 +695,44 @@ export default function SkriningPasienRajalModal({
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingArchiveExport) return;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(async () => {
+      try {
+        const { id, form: exportForm, format } = pendingArchiveExport;
+        const { blob, filename } = format === "pdf"
+          ? await createPdfBlob(exportForm, id)
+          : await createImageBlob(exportForm, id, format);
+        if (!cancelled) downloadPdfBlob(blob, filename);
+      } catch (downloadError) {
+        if (!cancelled) setError(downloadError.message || "Gagal mengunduh arsip.");
+      } finally {
+        if (!cancelled) setPendingArchiveExport(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [createImageBlob, createPdfBlob, downloadPdfBlob, pendingArchiveExport]);
+
+  const handleArchiveExport = (record, format) => {
+    setError("");
+    setPendingArchiveExport({ id: record.id, form: { ...createEmptyForm(), ...record.data }, format });
   };
 
   const handleDownloadPdf = async () => {
     setError("");
     setWhatsappShareUrl("");
+    if (!activeId || isDirty) {
+      setError("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
+      return;
+    }
     try {
-      const { blob, filename } = await createPdfBlob();
+      const { blob, filename } = await createPdfBlob(form, activeId);
       downloadPdfBlob(blob, filename);
     } catch (downloadError) {
       setError(downloadError.message || "Gagal membuat PDF.");
@@ -667,8 +743,12 @@ export default function SkriningPasienRajalModal({
     setError("");
     setNotice("");
     setWhatsappShareUrl("");
+    if (!activeId || isDirty) {
+      setError("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
+      return;
+    }
     try {
-      const { blob, filename } = await createPdfBlob();
+      const { blob, filename } = await createPdfBlob(form, activeId);
       const file = new File([blob], filename, { type: "application/pdf" });
       if (navigator.share && navigator.canShare?.({ files: [file] })) {
         await navigator.share({
@@ -707,6 +787,7 @@ export default function SkriningPasienRajalModal({
   };
 
   const inputStyle = "mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 outline-none focus:border-teal-600 disabled:bg-slate-100";
+  const showArchive = !publicMode || hasArchiveAccess || archivePinRequired || loadingRecords;
 
   return (
     <>
@@ -728,11 +809,16 @@ export default function SkriningPasienRajalModal({
             <button type="button" onClick={onClose} aria-label="Tutup form skrining" className="rounded-xl p-2 text-slate-200 hover:bg-white/10 hover:text-white"><X size={20} /></button>
           </header>
 
-          <div className={`grid max-h-[calc(96dvh-4.5rem)] overflow-y-auto ${publicMode ? "" : "lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]"}`}>
+          <div className={`grid max-h-[calc(96dvh-4.5rem)] overflow-y-auto ${showArchive ? "lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]" : ""}`}>
             <main className="min-w-0 p-3 sm:p-5">
               {authRequired && (
                 <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                   Sesi login tidak valid. <a href="/login" target="_blank" rel="noopener noreferrer" className="font-bold underline">Masuk ke akun</a> untuk mengakses arsip.
+                </div>
+              )}
+              {publicMode && !loadingRecords && archivePinRequired && (
+                <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  Untuk membuka arsip tanpa login, masukkan PIN ruangan pada panel arsip. Minta PIN kepada pengelola ruangan.
                 </div>
               )}
               {error && <p role="alert" className="mb-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800"><AlertCircle size={16} className="shrink-0" />{error}</p>}
@@ -957,10 +1043,29 @@ export default function SkriningPasienRajalModal({
               </form>
             </main>
 
-            {!publicMode && (
+            {showArchive && (
               <aside className="border-t border-slate-200 bg-white p-3 sm:p-5 lg:border-l lg:border-t-0">
                 <h3 className="text-xs font-black uppercase tracking-wide text-slate-800">Arsip skrining</h3>
                 <p className="mt-1 text-[10px] text-slate-500">Cari dan buka dokumen skrining yang sudah disimpan.</p>
+                {!publicMode && <ArchivePinSettings type="skrining" title="Skrining pasien" />}
+                {publicMode && !hasArchiveAccess ? (
+                  loadingRecords || loadingRooms ? (
+                    <p className="flex items-center justify-center gap-2 py-8 text-xs font-semibold text-slate-500"><Loader2 size={16} className="animate-spin" /> Memeriksa akses arsip...</p>
+                  ) : archivePinRequired ? (
+                    <ArchivePinUnlock
+                      type="skrining"
+                      rooms={archiveRooms}
+                      room={archivePinRoom}
+                      onRoomChange={setArchivePinRoom}
+                      onUnlocked={() => loadRecords(search)}
+                    />
+                  ) : (
+                    <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-[10px] text-red-800">
+                      Arsip tidak dapat dimuat. Coba muat ulang atau hubungi pengelola.
+                    </p>
+                  )
+                ) : (
+                  <>
                 <form onSubmit={event => { event.preventDefault(); void loadRecords(search); }} className="my-3 flex gap-2">
                   <label className="sr-only" htmlFor="skrining-search">Cari nama pasien</label>
                   <input id="skrining-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Nama pasien" className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500" />
@@ -976,8 +1081,22 @@ export default function SkriningPasienRajalModal({
                         <p className="mt-1 text-[10px] font-semibold text-slate-500">No. RM {record.no_rm} · {formatDate(record.tanggal)} · Kategori {record.kategori}</p>
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           <button type="button" onClick={() => openRecord(record, true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[9px] font-bold text-slate-700"><FileText size={12} /> Buka</button>
-                          <button type="button" onClick={() => openRecord(record, false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold text-blue-800"><Edit3 size={12} /> Edit</button>
-                          <button type="button" onClick={() => void handleDelete(record)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[9px] font-bold text-red-700"><Trash2 size={12} /> Hapus</button>
+                          {["jpeg", "png", "pdf"].map(format => (
+                            <button
+                              key={format}
+                              type="button"
+                              disabled={Boolean(pendingArchiveExport)}
+                              onClick={() => handleArchiveExport(record, format)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold uppercase text-blue-800 disabled:cursor-wait disabled:opacity-60"
+                            >
+                              {pendingArchiveExport?.id === record.id && pendingArchiveExport.format === format
+                                ? <Loader2 size={12} className="animate-spin" />
+                                : <Download size={12} />}
+                              {format === "jpeg" ? "JPG" : format === "png" ? "PNG" : "PDF"}
+                            </button>
+                          ))}
+                          {!publicMode && <button type="button" onClick={() => openRecord(record, false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold text-blue-800"><Edit3 size={12} /> Edit</button>}
+                          {!publicMode && <button type="button" onClick={() => void handleDelete(record)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[9px] font-bold text-red-700"><Trash2 size={12} /> Hapus</button>}
                         </div>
                       </article>
                     ))}
@@ -985,12 +1104,14 @@ export default function SkriningPasienRajalModal({
                 ) : (
                   <p className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">{search ? "Tidak ada dokumen sesuai pencarian." : "Belum ada dokumen tersimpan."}</p>
                 )}
+                  </>
+                )}
               </aside>
             )}
           </div>
         </section>
       </div>
-      <ScreeningPrintForm form={form} printRootRef={printRootRef} />
+      <ScreeningPrintForm form={pendingArchiveExport?.form || form} printRootRef={printRootRef} />
     </>
   );
 }

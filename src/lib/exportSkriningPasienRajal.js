@@ -228,7 +228,7 @@ export async function downloadSkriningPasienRajalWord(form) {
     sections: [{
       properties: {
         page: {
-          size: { width: pageWidth, height: pageHeight, orientation: PageOrientation.LANDSCAPE },
+          size: { width: pageHeight, height: pageWidth, orientation: PageOrientation.LANDSCAPE },
           margin: { top: pageMargin, right: pageMargin, bottom: pageMargin, left: pageMargin },
         },
       },

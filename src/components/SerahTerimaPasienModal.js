@@ -6,6 +6,7 @@ import html2canvas from "html2canvas";
 import Image from "next/image";
 import Link from "next/link";
 import { consciousnessOptions, getGcsConsciousness, getGcsScore } from "@/lib/gcs.mjs";
+import { renderFormImage } from "@/lib/renderFormImage";
 import {
   AlertCircle,
   CheckCircle2,
@@ -20,13 +21,15 @@ import {
   X,
 } from "lucide-react";
 import { ScreeningPrintContent } from "@/components/SkriningPasienRajalModal";
+import ArchivePinSettings from "@/components/ArchivePinSettings";
+import ArchivePinUnlock from "@/components/ArchivePinUnlock";
 
 const todayLocal = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 
-const createEmptyForm = () => ({
+const createEmptyForm = (useCurrentDate = true) => ({
   no_rm: "",
   nama_pasien: "",
   jenis_kelamin: "",
@@ -34,7 +37,7 @@ const createEmptyForm = () => ({
   alamat: "",
   unit_asal: "",
   unit_tujuan: "",
-  tanggal: todayLocal(),
+  tanggal: useCurrentDate ? todayLocal() : "",
   dokter_pengirim: "",
   petugas_tujuan: "",
   nama_perawat: "",
@@ -459,16 +462,21 @@ export default function SerahTerimaPasienModal({
   initialArchiveRoom = "",
   attachedScreening = null,
 }) {
-  const [form, setForm] = useState(() => ({ ...createEmptyForm(), ...(initialData || {}) }));
+  const [form, setForm] = useState(() => ({ ...createEmptyForm(false), ...(initialData || {}) }));
   const [savedForm, setSavedForm] = useState(null);
   const [activeId, setActiveId] = useState(null);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
-  const [loadingRecords, setLoadingRecords] = useState(!publicMode);
+  const [loadingRecords, setLoadingRecords] = useState(true);
+  const [hasArchiveAccess, setHasArchiveAccess] = useState(false);
+  const [archivePinRequired, setArchivePinRequired] = useState(false);
+  const [pendingArchiveExport, setPendingArchiveExport] = useState(null);
+  const [archiveExportOnly, setArchiveExportOnly] = useState(false);
   const [archiveRooms, setArchiveRooms] = useState([]);
   const [archiveRoom, setArchiveRoom] = useState(initialArchiveRoom);
+  const [archivePinRoom, setArchivePinRoom] = useState("");
   const [masterUnits, setMasterUnits] = useState([]);
   const [masterDoctors, setMasterDoctors] = useState([]);
   const [manualUnitAsal, setManualUnitAsal] = useState(false);
@@ -495,15 +503,23 @@ export default function SerahTerimaPasienModal({
     [form.unit_asal, masterDoctors]
   );
 
+  useEffect(() => {
+    setForm(current => ({
+      ...current,
+      tanggal: current.tanggal || todayLocal(),
+    }));
+  }, []);
+
   const loadRecords = useCallback(async (searchTerm = "") => {
-    if (publicMode) return;
     setLoadingRecords(true);
     setError("");
     try {
       const response = await fetch(`/api/serah-terima-pasien?search=${encodeURIComponent(searchTerm)}`);
       const result = await response.json();
       if (response.status === 401) {
-        setAuthRequired(true);
+        if (!publicMode) setAuthRequired(true);
+        setArchivePinRequired(true);
+        setHasArchiveAccess(false);
         setRecords([]);
         return;
       }
@@ -511,8 +527,12 @@ export default function SerahTerimaPasienModal({
         throw new Error(result.error || "Gagal memuat arsip serah terima pasien.");
       }
       setAuthRequired(false);
+      setArchivePinRequired(false);
+      setHasArchiveAccess(true);
       setRecords(Array.isArray(result.data) ? result.data : []);
     } catch (loadError) {
+      setArchivePinRequired(false);
+      setHasArchiveAccess(false);
       setError(loadError.message || "Gagal memuat arsip serah terima pasien.");
     } finally {
       setLoadingRecords(false);
@@ -546,6 +566,7 @@ export default function SerahTerimaPasienModal({
       );
       setArchiveRooms(rooms);
       setArchiveRoom(current => current && rooms.includes(current) ? current : rooms.length === 1 ? rooms[0] : "");
+      setArchivePinRoom(current => current && rooms.includes(current) ? current : rooms.length === 1 ? rooms[0] : "");
       setMasterUnits(units);
       setMasterDoctors(doctors);
       if (rooms.length === 0) setPublicOptionsError("Belum ada ruangan akun yang terdaftar.");
@@ -557,8 +578,8 @@ export default function SerahTerimaPasienModal({
   }, []);
 
   useEffect(() => {
+    void loadRecords();
     if (publicMode) void loadPublicOptions();
-    else void loadRecords();
     const handleKeyDown = (event) => {
       if (event.key === "Escape") onClose();
     };
@@ -721,6 +742,12 @@ export default function SerahTerimaPasienModal({
     formRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const handleArchiveExport = (record, format) => {
+    setArchiveExportOnly(true);
+    setPendingArchiveExport({ id: record.id, format });
+    openRecord(record, true);
+  };
+
   const handleSave = async (event) => {
     event.preventDefault();
     if (
@@ -769,9 +796,9 @@ export default function SerahTerimaPasienModal({
       setIsReadOnly(publicMode);
       setIsDirty(false);
       setNotice(publicMode
-        ? `Dokumen tersimpan ke arsip ${archiveRoom}. Arsip hanya dapat dibuka setelah login ke akun ruangan tersebut.`
+        ? `Dokumen tersimpan ke arsip ${archiveRoom}. Arsip dapat dibuka dengan login ruangan atau PIN yang diatur pengelola.`
         : "Data serah terima pasien berhasil disimpan.");
-      if (!publicMode) await loadRecords(search);
+      if (!publicMode || hasArchiveAccess) await loadRecords(search);
     } catch (saveError) {
       setError(saveError.message || "Gagal menyimpan data serah terima.");
     } finally {
@@ -877,7 +904,7 @@ export default function SerahTerimaPasienModal({
     }
   };
 
-  const handleDownloadPdf = async () => {
+  const handleDownloadPdf = useCallback(async () => {
     if (!activeId || isDirty) {
       setError("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
       return;
@@ -889,6 +916,7 @@ export default function SerahTerimaPasienModal({
     }
 
     const previousStyle = printRoot.getAttribute("style");
+    const screeningForm = archiveExportOnly ? null : attachedScreening;
     setError("");
     try {
       const filename = String(form.no_rm || form.nama_pasien || activeId)
@@ -929,14 +957,76 @@ export default function SerahTerimaPasienModal({
         const imageHeight = canvas.height * fitScale;
         pdf.addImage(canvas.toDataURL("image/png"), "PNG", (pageWidth - imageWidth) / 2, (pageHeight - imageHeight) / 2, imageWidth, imageHeight);
       }
-      pdf.save(`serah-terima-pasien-${filename}${attachedScreening ? "-skrining" : ""}.pdf`);
+      pdf.save(`serah-terima-pasien-${filename}${screeningForm ? "-skrining" : ""}.pdf`);
     } catch (downloadError) {
       setError(downloadError.message || "Gagal membuat PDF.");
     } finally {
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
     }
-  };
+  }, [activeId, archiveExportOnly, attachedScreening, form, isDirty]);
+
+  const handleDownloadImage = useCallback(async format => {
+    if (!activeId || isDirty) {
+      setError("Simpan perubahan terlebih dahulu sebelum mengunduh gambar.");
+      return;
+    }
+    const printRoot = document.getElementById("serah-terima-print-root");
+    const printPage = printRoot?.querySelector(".handover-print-page");
+    if (!printRoot || !printPage) {
+      setError("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
+      return;
+    }
+
+    const previousStyle = printRoot.getAttribute("style");
+    setError("");
+    try {
+      printRoot.style.setProperty("display", "block", "important");
+      printRoot.style.setProperty("position", "fixed", "important");
+      printRoot.style.setProperty("top", "0", "important");
+      printRoot.style.setProperty("left", "0", "important");
+      printRoot.style.setProperty("z-index", "-1", "important");
+      printRoot.style.setProperty("width", "280mm", "important");
+      const blob = await renderFormImage(printPage, format);
+      const safeName = String(form.no_rm || form.nama_pasien || activeId)
+        .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+        .slice(0, 60);
+      const filename = `serah-terima-pasien-${safeName}.${format === "jpeg" ? "jpg" : "png"}`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (downloadError) {
+      setError(downloadError.message || "Gagal mengunduh gambar arsip.");
+    } finally {
+      if (previousStyle === null) printRoot.removeAttribute("style");
+      else printRoot.setAttribute("style", previousStyle);
+    }
+  }, [activeId, form, isDirty]);
+
+  useEffect(() => {
+    if (!pendingArchiveExport || activeId !== pendingArchiveExport.id || !isReadOnly) return;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(async () => {
+      try {
+        if (pendingArchiveExport.format === "pdf") await handleDownloadPdf();
+        else await handleDownloadImage(pendingArchiveExport.format);
+      } finally {
+        if (!cancelled) {
+          setPendingArchiveExport(null);
+          setArchiveExportOnly(false);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [activeId, handleDownloadPdf, handleDownloadImage, isReadOnly, pendingArchiveExport]);
 
   const handleDownloadWord = async () => {
     if (!form.no_rm || !form.nama_pasien || !form.diagnosis) {
@@ -979,6 +1069,8 @@ export default function SerahTerimaPasienModal({
     }
   };
 
+  const showArchive = !publicMode || hasArchiveAccess || archivePinRequired || loadingRecords;
+
   return (
     <>
       <div
@@ -1008,14 +1100,20 @@ export default function SerahTerimaPasienModal({
 
           {publicMode && (
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 sm:px-6">
-              <span>Gunakan hanya jika berwenang menangani data pasien. Arsip hanya dapat dibuka dengan akun ruangan asal.</span>
-              <Link href="/view-jadwal?openSerahTerima=1" className="shrink-0 font-bold text-emerald-800 underline">
-                Buka arsip
+              <span>Gunakan hanya jika berwenang menangani data pasien. Arsip widget memerlukan PIN dari pengelola ruangan.</span>
+              <Link href="/arsip-serah-terima-pasien" className="shrink-0 font-bold text-emerald-800 underline">
+                Atur PIN / buka arsip
               </Link>
             </div>
           )}
 
-          <div className={`grid overflow-y-auto ${publicMode ? "max-h-[calc(96dvh-7rem)]" : "max-h-[calc(96dvh-4.5rem)] lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]"}`}>
+          {publicMode && archivePinRequired && (
+            <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 sm:px-6">
+              Masukkan PIN ruangan pada panel arsip untuk melihat dokumen.
+            </div>
+          )}
+
+          <div className={`grid overflow-y-auto ${showArchive ? `${publicMode ? "max-h-[calc(96dvh-7rem)]" : "max-h-[calc(96dvh-4.5rem)]"} lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)]` : "max-h-[calc(96dvh-7rem)]"}`}>
             <div ref={formRef} className="min-w-0 p-3 sm:p-5">
               {authRequired ? (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
@@ -1338,11 +1436,30 @@ export default function SerahTerimaPasienModal({
               )}
             </div>
 
-            {!publicMode && <aside className="border-t border-slate-200 bg-white p-3 sm:p-5 lg:border-l lg:border-t-0">
+            {showArchive && <aside className="border-t border-slate-200 bg-white p-3 sm:p-5 lg:border-l lg:border-t-0">
               <div className="mb-3">
                 <h3 className="text-xs font-black uppercase tracking-wide text-slate-800">Arsip dokumen</h3>
                 <p className="mt-1 text-[10px] text-slate-500">Cari pasien yang sudah pernah disimpan.</p>
               </div>
+              {!publicMode && <ArchivePinSettings type="serah-terima" title="Serah terima pasien" />}
+              {publicMode && !hasArchiveAccess ? (
+                loadingRecords || loadingPublicOptions ? (
+                  <p className="flex items-center justify-center gap-2 py-8 text-xs font-semibold text-slate-500"><Loader2 size={16} className="animate-spin" /> Memeriksa akses arsip...</p>
+                ) : archivePinRequired ? (
+                  <ArchivePinUnlock
+                    type="serah-terima"
+                    rooms={archiveRooms}
+                    room={archivePinRoom}
+                    onRoomChange={setArchivePinRoom}
+                    onUnlocked={() => loadRecords(search)}
+                  />
+                ) : (
+                  <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-[10px] text-red-800">
+                    Arsip tidak dapat dimuat. Coba muat ulang atau hubungi pengelola.
+                  </p>
+                )
+              ) : (
+                <>
               <form onSubmit={event => { event.preventDefault(); void loadRecords(search); }} className="mb-3 flex gap-2">
                 <label className="sr-only" htmlFor="serah-terima-search">Cari pasien atau No. RM</label>
                 <input id="serah-terima-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Nama pasien / No. RM" className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-emerald-500" />
@@ -1360,8 +1477,22 @@ export default function SerahTerimaPasienModal({
                       <p className="mt-1 truncate text-[10px] text-slate-500">{record.data.unit_asal} → {record.data.unit_tujuan}</p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         <button type="button" onClick={() => openRecord(record, true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[9px] font-bold text-slate-700"><FileText size={12} /> Buka</button>
-                        <button type="button" onClick={() => openRecord(record, false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold text-blue-800"><Edit3 size={12} /> Edit</button>
-                        <button type="button" onClick={() => void handleDelete(record)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[9px] font-bold text-red-700"><Trash2 size={12} /> Hapus</button>
+                        {["jpeg", "png", "pdf"].map(format => (
+                          <button
+                            key={format}
+                            type="button"
+                            disabled={Boolean(pendingArchiveExport)}
+                            onClick={() => handleArchiveExport(record, format)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold uppercase text-blue-800 disabled:cursor-wait disabled:opacity-60"
+                          >
+                            {pendingArchiveExport?.id === record.id && pendingArchiveExport.format === format
+                              ? <Loader2 size={12} className="animate-spin" />
+                              : <Download size={12} />}
+                            {format === "jpeg" ? "JPG" : format === "png" ? "PNG" : "PDF"}
+                          </button>
+                        ))}
+                        {!publicMode && <button type="button" onClick={() => openRecord(record, false)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[9px] font-bold text-blue-800"><Edit3 size={12} /> Edit</button>}
+                        {!publicMode && <button type="button" onClick={() => void handleDelete(record)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[9px] font-bold text-red-700"><Trash2 size={12} /> Hapus</button>}
                       </div>
                     </article>
                   ))}
@@ -1371,12 +1502,14 @@ export default function SerahTerimaPasienModal({
                   {search ? "Tidak ada dokumen yang sesuai dengan pencarian." : "Belum ada dokumen tersimpan."}
                 </p>
               )}
+                </>
+              )}
             </aside>}
           </div>
         </section>
       </div>
 
-      <PrintForm form={form} screeningForm={attachedScreening} />
+      <PrintForm form={form} screeningForm={archiveExportOnly ? null : attachedScreening} />
     </>
   );
 }

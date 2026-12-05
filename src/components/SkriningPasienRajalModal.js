@@ -14,6 +14,7 @@ import {
   Plus,
   Printer,
   Search,
+  Share2,
   Trash2,
   X,
 } from "lucide-react";
@@ -210,6 +211,7 @@ export default function SkriningPasienRajalModal({
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloadingWord, setIsDownloadingWord] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [whatsappShareUrl, setWhatsappShareUrl] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const printRootRef = useRef(null);
@@ -453,6 +455,7 @@ export default function SkriningPasienRajalModal({
     setIsDirty(false);
     setError("");
     setNotice("");
+    setWhatsappShareUrl("");
   };
 
   const openRecord = (record, readOnly = true) => {
@@ -464,6 +467,7 @@ export default function SkriningPasienRajalModal({
     setIsDirty(false);
     setError("");
     setNotice("");
+    setWhatsappShareUrl("");
   };
 
   const handleSave = async event => {
@@ -578,18 +582,15 @@ export default function SkriningPasienRajalModal({
     }
   };
 
-  const handleDownloadPdf = async () => {
+  const createPdfBlob = async () => {
     if (!activeId || isDirty) {
-      setError("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
-      return;
+      throw new Error("Simpan perubahan terlebih dahulu sebelum mengunduh PDF.");
     }
     const printRoot = printRootRef.current;
     if (!printRoot) {
-      setError("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
-      return;
+      throw new Error("Form cetak tidak tersedia. Muat ulang halaman lalu coba kembali.");
     }
     const previousStyle = printRoot.getAttribute("style");
-    setError("");
     try {
       const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
       printRoot.style.setProperty("display", "block", "important");
@@ -615,12 +616,61 @@ export default function SkriningPasienRajalModal({
       const height = canvas.height * scale;
       pdf.addImage(canvas.toDataURL("image/png"), "PNG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
       const safeName = String(form.nama_pasien || activeId).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").slice(0, 60);
-      pdf.save(`skrining-pasien-rajal-${safeName}.pdf`);
-    } catch (downloadError) {
-      setError(downloadError.message || "Gagal membuat PDF.");
+      return {
+        blob: pdf.output("blob"),
+        filename: `skrining-pasien-rajal-${safeName}.pdf`,
+      };
     } finally {
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
+    }
+  };
+
+  const downloadPdfBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadPdf = async () => {
+    setError("");
+    setWhatsappShareUrl("");
+    try {
+      const { blob, filename } = await createPdfBlob();
+      downloadPdfBlob(blob, filename);
+    } catch (downloadError) {
+      setError(downloadError.message || "Gagal membuat PDF.");
+    }
+  };
+
+  const handleSharePdfWhatsApp = async () => {
+    setError("");
+    setNotice("");
+    setWhatsappShareUrl("");
+    try {
+      const { blob, filename } = await createPdfBlob();
+      const file = new File([blob], filename, { type: "application/pdf" });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: "Dokumen Skrining Pasien",
+          text: "Dokumen skrining pasien rawat jalan untuk Pokja AKP.",
+        });
+        setNotice("Menu berbagi selesai. Pastikan PDF dikirim ke grup Pokja AKP melalui WhatsApp.");
+        return;
+      }
+
+      downloadPdfBlob(blob, filename);
+      setWhatsappShareUrl(`https://wa.me/?text=${encodeURIComponent("Dokumen skrining pasien rawat jalan untuk Pokja AKP.")}`);
+      setNotice("PDF sudah diunduh. Buka WhatsApp dan lampirkan file PDF tersebut ke grup Pokja AKP.");
+    } catch (shareError) {
+      if (shareError.name === "AbortError") return;
+      setError(shareError.message || "Gagal menyiapkan PDF untuk dibagikan.");
     }
   };
 
@@ -671,7 +721,13 @@ export default function SkriningPasienRajalModal({
                 </div>
               )}
               {error && <p role="alert" className="mb-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800"><AlertCircle size={16} className="shrink-0" />{error}</p>}
-              {notice && <p role="status" className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800"><CheckCircle2 size={16} />{notice}</p>}
+              {notice && (
+                <div role="status" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                  <CheckCircle2 size={16} />
+                  <span>{notice}</span>
+                  {whatsappShareUrl && <a href={whatsappShareUrl} target="_blank" rel="noopener noreferrer" className="font-black underline">Buka WhatsApp</a>}
+                </div>
+              )}
 
               <form onSubmit={handleSave} className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -877,6 +933,7 @@ export default function SkriningPasienRajalModal({
                   <div className="flex flex-wrap justify-end gap-2">
                     <button type="button" onClick={handlePrint} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100"><Printer size={16} /> Cetak</button>
                     <button type="button" onClick={handleDownloadPdf} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800"><Download size={16} /> Unduh PDF</button>
+                    {!publicMode && <button type="button" onClick={handleSharePdfWhatsApp} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-800"><Share2 size={16} /> Bagikan PDF ke WA</button>}
                     <button type="button" disabled={isDownloadingWord} onClick={handleDownloadWord} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60">
                       {isDownloadingWord ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />} Unduh Word
                     </button>

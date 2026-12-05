@@ -52,7 +52,9 @@ export default function DashboardLayout({ children }) {
       title: "Pelayanan pasien",
       items: [
         { name: "Skrining Pasien Rawat Jalan", icon: <ClipboardList size={19}/>, href: "/skrining-pasien-rajal" },
+        { name: "Arsip Skrining Pasien", icon: <FileText size={19}/>, href: "/arsip-skrining-pasien" },
         { name: "Serah Terima Pasien Antar Unit", icon: <FileText size={19}/>, href: "/serah-terima-pasien" },
+        { name: "Arsip Serah Terima Pasien", icon: <FileText size={19}/>, href: "/arsip-serah-terima-pasien" },
         { name: "Hasil Input & Capaian IMUT", icon: <ChartColumnIncreasing size={19}/>, href: "/laporan-imut" },
       ],
     },

@@ -19,6 +19,8 @@ export default function middleware(request) {
     pathname === "/bulan.json" ||
     pathname === "/lampu.json" ||
     pathname === "/tiang-lampu.png" ||
+    pathname === "/logo-rsud-merah-putih.png" ||
+    pathname === "/logo-kabupaten-magelang.png" ||
     pathname === "/view-jadwal" ||
     pathname === "/laporan-imut" ||
     pathname === "/serah-terima-pasien" ||

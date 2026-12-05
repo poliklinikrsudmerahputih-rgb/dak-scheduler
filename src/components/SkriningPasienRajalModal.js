@@ -222,6 +222,7 @@ export default function SkriningPasienRajalModal({
   const [isLoadingPetugasSignature, setIsLoadingPetugasSignature] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloadingWord, setIsDownloadingWord] = useState(false);
+  const [isDownloadingImage, setIsDownloadingImage] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [archivePinRequired, setArchivePinRequired] = useState(false);
   const [whatsappShareUrl, setWhatsappShareUrl] = useState("");
@@ -739,6 +740,23 @@ export default function SkriningPasienRajalModal({
     }
   };
 
+  const handleDownloadImage = async format => {
+    setError("");
+    if (!activeId || isDirty) {
+      setError("Simpan perubahan terlebih dahulu sebelum mengunduh gambar.");
+      return;
+    }
+    setIsDownloadingImage(true);
+    try {
+      const { blob, filename } = await createImageBlob(form, activeId, format);
+      downloadPdfBlob(blob, filename);
+    } catch (downloadError) {
+      setError(downloadError.message || "Gagal mengunduh gambar.");
+    } finally {
+      setIsDownloadingImage(false);
+    }
+  };
+
   const handleSharePdfWhatsApp = async () => {
     setError("");
     setNotice("");
@@ -1034,6 +1052,8 @@ export default function SkriningPasienRajalModal({
                   <div className="flex flex-wrap justify-end gap-2">
                     <button type="button" onClick={handlePrint} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100"><Printer size={16} /> Cetak</button>
                     <button type="button" onClick={handleDownloadPdf} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800"><Download size={16} /> Unduh PDF</button>
+                    <button type="button" disabled={isDownloadingImage} onClick={() => handleDownloadImage("jpeg")} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"><Download size={16} /> Unduh JPG</button>
+                    <button type="button" disabled={isDownloadingImage} onClick={() => handleDownloadImage("png")} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"><Download size={16} /> Unduh PNG</button>
                     {!publicMode && <button type="button" onClick={handleSharePdfWhatsApp} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-800"><Share2 size={16} /> Bagikan PDF ke WA</button>}
                     <button type="button" disabled={isDownloadingWord} onClick={handleDownloadWord} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60">
                       {isDownloadingWord ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />} Unduh Word

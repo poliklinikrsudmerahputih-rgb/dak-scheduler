@@ -485,6 +485,7 @@ export default function SerahTerimaPasienModal({
   const [publicOptionsError, setPublicOptionsError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloadingWord, setIsDownloadingWord] = useState(false);
+  const [isDownloadingImage, setIsDownloadingImage] = useState(false);
   const [isDownloadingScreeningWord, setIsDownloadingScreeningWord] = useState(false);
   const [isLookingUpPatient, setIsLookingUpPatient] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -980,6 +981,7 @@ export default function SerahTerimaPasienModal({
 
     const previousStyle = printRoot.getAttribute("style");
     setError("");
+    setIsDownloadingImage(true);
     try {
       printRoot.style.setProperty("display", "block", "important");
       printRoot.style.setProperty("position", "fixed", "important");
@@ -1001,10 +1003,11 @@ export default function SerahTerimaPasienModal({
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (downloadError) {
-      setError(downloadError.message || "Gagal mengunduh gambar arsip.");
+      setError(downloadError.message || "Gagal mengunduh gambar.");
     } finally {
       if (previousStyle === null) printRoot.removeAttribute("style");
       else printRoot.setAttribute("style", previousStyle);
+      setIsDownloadingImage(false);
     }
   }, [activeId, form, isDirty]);
 
@@ -1410,6 +1413,8 @@ export default function SerahTerimaPasienModal({
                     {isReadOnly && (
                       <div className="flex flex-wrap justify-end gap-2">
                         <button type="button" onClick={handlePrint} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100"><Printer size={16} /> {attachedScreening ? "Cetak Pasien + Skrining" : "Cetak"}</button>
+                        <button type="button" disabled={isDownloadingImage} onClick={() => handleDownloadImage("jpeg")} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"><Download size={16} /> Unduh JPG</button>
+                        <button type="button" disabled={isDownloadingImage} onClick={() => handleDownloadImage("png")} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-wait disabled:opacity-60"><Download size={16} /> Unduh PNG</button>
                         <button type="button" onClick={handleDownloadPdf} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800"><Download size={16} /> {attachedScreening ? "Unduh PDF Gabungan" : "Unduh PDF"}</button>
                         {attachedScreening && (
                           <button type="button" disabled={isDownloadingScreeningWord} onClick={handleDownloadScreeningWord} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60">
@@ -1422,6 +1427,8 @@ export default function SerahTerimaPasienModal({
                     {!isReadOnly && activeId && (
                       <div className="flex flex-wrap justify-end gap-2">
                         <button type="button" disabled={!activeId || isDirty} onClick={handlePrint} title={isDirty ? "Simpan perubahan sebelum mencetak" : "Cetak dokumen"} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"><Printer size={16} /> {attachedScreening ? "Cetak Pasien + Skrining" : "Cetak"}</button>
+                        <button type="button" disabled={!activeId || isDirty || isDownloadingImage} onClick={() => handleDownloadImage("jpeg")} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh JPG"} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16} /> Unduh JPG</button>
+                        <button type="button" disabled={!activeId || isDirty || isDownloadingImage} onClick={() => handleDownloadImage("png")} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh PNG"} className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16} /> Unduh PNG</button>
                         <button type="button" disabled={!activeId || isDirty} onClick={handleDownloadPdf} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh PDF"} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16} /> {attachedScreening ? "Unduh PDF Gabungan" : "Unduh PDF"}</button>
                         {attachedScreening && (
                           <button type="button" disabled={!activeId || isDirty || isDownloadingScreeningWord} onClick={handleDownloadScreeningWord} title={isDirty ? "Simpan perubahan sebelum mengunduh" : "Unduh Word skrining"} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">
